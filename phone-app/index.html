@@ -13,6 +13,7 @@
   "Rangefinder", and type the 6-digit code from the device's screen the first
   time. After that the page:
     - shows every shot the moment it happens (distance, holds, incline, cant)
+    - shows a dope chart (holds for a list of distances) for the preset in use
     - sends weather and wind (typed in, or fetched for where you are)
     - edits the presets and picks the active one
     - sets MIL/MOA and yards/metres
@@ -70,7 +71,7 @@ h1 { font-size: 20px; margin: 0; letter-spacing: .01em; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; }
 .row > * { flex: 1 1 0; }
 
-nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, 1fr);
+nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr);
       background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom, 0); z-index: 5; }
 nav button { border: 0; background: none; padding: 12px 4px 13px; font-size: 13px; color: var(--muted); font-weight: 560; }
 nav button[aria-selected="true"] { color: var(--accent); }
@@ -97,6 +98,24 @@ section { display: grid; gap: 14px; }
 .facts dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 560; }
 .err { color: var(--bad); font-weight: 600; }
 .stamp { font-size: 13px; color: var(--muted); }
+
+/* ---- dope chart ---- */
+.dope-head .name { font-size: 20px; font-weight: 700; }
+.dope-head .spec { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dope-wrap { margin: 0 -16px; }
+table.dope { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 15px; }
+table.dope th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 650;
+                text-align: right; padding: 0 8px 6px; border-bottom: 1px solid var(--line); line-height: 1.25; }
+table.dope td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.dope th:first-child, table.dope td:first-child { text-align: left; padding-left: 16px; }
+table.dope th:last-child, table.dope td:last-child { padding-right: 16px; }
+table.dope td.r { font-weight: 700; }
+table.dope td.e { font-family: var(--num); font-weight: 700; font-size: 17px; color: var(--accent); }
+table.dope td small { color: var(--muted); font-weight: 650; font-size: 12px; margin-right: 2px; }
+table.dope tr.zero td { background: var(--raised); }
+table.dope tr.sub td { color: var(--muted); }
+table.dope tr.sub td.e { color: var(--muted); }
+.range-fields { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 
 /* ---- forms ---- */
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -164,6 +183,32 @@ dialog h2 { margin: 0 0 12px; font-size: 19px; }
       <div><dt>Arrives</dt><dd id="fps">--</dd></div>
     </dl>
     <div class="stamp" id="shotInfo">Press FIRE on the rangefinder. Shots appear here.</div>
+  </div>
+</section>
+
+<!-- ================= Dope chart ================= -->
+<!-- The holds for a list of distances, for the preset IN USE on the device and
+     the weather and wind it has. Worked out on the phone with a copy of the
+     device's own solver (see "Dope chart" in the script). -->
+<section id="tab-dope" hidden>
+  <div class="card">
+    <div class="dope-head">
+      <div class="row" style="align-items:center"><span class="label">Dope chart</span><span id="dopeDemo" hidden style="flex:0"><span class="demo-tag">DEMO</span></span></div>
+      <div class="name" id="dopeName">No preset yet</div>
+      <div class="spec" id="dopeSpec">Connect once to load the preset in use.</div>
+      <div class="spec" id="dopeAir"></div>
+    </div>
+    <div class="dope-wrap"><table class="dope" id="dopeTable"></table></div>
+    <p class="hint" id="dopeNote"></p>
+  </div>
+  <div class="card">
+    <span class="label">Distances</span>
+    <div class="range-fields">
+      <label class="field"><span id="dFromLbl">From</span><input id="dFrom" type="number" inputmode="numeric" min="25" max="2000" step="25"></label>
+      <label class="field"><span id="dToLbl">To</span><input id="dTo" type="number" inputmode="numeric" min="50" max="2000" step="25"></label>
+      <label class="field"><span id="dStepLbl">Every</span><input id="dStep" type="number" inputmode="numeric" min="5" max="500" step="5"></label>
+    </div>
+    <p class="hint">Flat ground (no incline). On the device, the incline at the moment of the shot is added in.</p>
   </div>
 </section>
 
@@ -286,6 +331,7 @@ dialog h2 { margin: 0 0 12px; font-size: 19px; }
 
 <nav id="tabs" role="tablist">
   <button role="tab" data-tab="shot" aria-selected="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>Shot</button>
+  <button role="tab" data-tab="dope" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M9 9v11"/></svg>Dope</button>
   <button role="tab" data-tab="weather" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h8"/></svg>Weather</button>
   <button role="tab" data-tab="presets" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Presets</button>
   <button role="tab" data-tab="device" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6"/></svg>Device</button>
@@ -343,6 +389,7 @@ async function readJson(channel) {
 function onStatus(ev) {
   const s = JSON.parse(dec.decode(ev.target.value));
   state.status = s;
+  rememberLink();
   if (s.reply && replyWaiter) replyWaiter(s.reply);
   render();
 }
@@ -396,7 +443,7 @@ async function connect() {
 }
 
 async function refreshSetup() {
-  if (chars.setup) { try { state.setup = await readJson("setup"); } catch (e) {} }
+  if (chars.setup) { try { state.setup = await readJson("setup"); rememberLink(); } catch (e) {} }
 }
 
 function onDisconnected() {
@@ -468,6 +515,7 @@ function render() {
 
   renderPresets();
   renderWxOnDevice();
+  renderDope();
 }
 
 function escapeHtml(t) { return String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
@@ -477,9 +525,224 @@ $("tabs").addEventListener("click", e => {
   const b = e.target.closest("button[data-tab]");
   if (!b) return;
   for (const t of $("tabs").children) t.setAttribute("aria-selected", String(t === b));
-  for (const name of ["shot", "weather", "presets", "device"]) $("tab-" + name).hidden = name !== b.dataset.tab;
+  for (const name of ["shot", "dope", "weather", "presets", "device"]) $("tab-" + name).hidden = name !== b.dataset.tab;
+  // The weather can be changed on the device's own menu, so fetch it fresh for the chart.
+  if (b.dataset.tab === "dope" && connected() && !demo) refreshSetup().then(render);
   try { localStorage.setItem("rf-tab", b.dataset.tab); } catch (e) {}
 });
+
+// ================= Ballistics (copy of src/ballistics.cpp) =================
+// The SAME maths as the device, line for line, so the chart matches what the
+// device would show on flat ground. If src/ballistics.cpp changes, change
+// this too (tools/dope-check.js compares the two).
+// SOLVER START
+const Ballistics = (() => {
+  const GRAVITY = 9.80665, M_PER_YARD = 0.9144, M_PER_INCH = 0.0254, MPS_PER_FPS = 0.3048,
+        MPS_PER_MPH = 0.44704, PA_PER_INHG = 3386.389, BC_TO_SI = 703.0696, MAX_FLIGHT_S = 6;
+  const rad = d => d * Math.PI / 180;
+  // Standard drag curves: [Mach, drag coefficient] (same tables as the device).
+  const G1 = [[0,.2629],[.05,.2558],[.1,.2487],[.15,.2413],[.2,.2344],[.25,.2278],[.3,.2214],[.35,.2155],[.4,.2104],[.45,.2061],
+    [.5,.2032],[.55,.202],[.6,.2034],[.7,.2165],[.725,.223],[.75,.2313],[.775,.2417],[.8,.2546],[.825,.2706],[.85,.2901],
+    [.875,.3136],[.9,.3415],[.925,.3734],[.95,.4084],[.975,.4448],[1,.4805],[1.025,.5136],[1.05,.5427],[1.075,.5677],[1.1,.5883],
+    [1.125,.6053],[1.15,.6191],[1.2,.6393],[1.25,.6518],[1.3,.6589],[1.35,.6621],[1.4,.6625],[1.45,.6607],[1.5,.6573],[1.55,.6528],
+    [1.6,.6474],[1.65,.6413],[1.7,.6347],[1.75,.628],[1.8,.621],[1.85,.6141],[1.9,.6072],[1.95,.6003],[2,.5934],[2.05,.5867],
+    [2.1,.5804],[2.15,.5743],[2.2,.5685],[2.25,.563],[2.3,.5577],[2.35,.5527],[2.4,.5481],[2.45,.5438],[2.5,.5397],[2.6,.5325],
+    [2.7,.5264],[2.8,.5211],[2.9,.5168],[3,.5133],[3.1,.5105],[3.2,.5084],[3.3,.5067],[3.4,.5054],[3.5,.504],[3.6,.503],
+    [3.7,.5022],[3.8,.5016],[3.9,.501],[4,.5006],[4.2,.4998],[4.4,.4995],[4.6,.4992],[4.8,.499],[5,.4988]];
+  const G7 = [[0,.1198],[.05,.1197],[.1,.1196],[.15,.1194],[.2,.1193],[.25,.1194],[.3,.1194],[.35,.1194],[.4,.1193],[.45,.1193],
+    [.5,.1194],[.55,.1193],[.6,.1194],[.65,.1197],[.7,.1202],[.725,.1207],[.75,.1215],[.775,.1226],[.8,.1242],[.825,.1266],
+    [.85,.1306],[.875,.1368],[.9,.1464],[.925,.166],[.95,.2054],[.975,.2993],[1,.3803],[1.025,.4015],[1.05,.4043],[1.075,.4034],
+    [1.1,.4014],[1.125,.3987],[1.15,.3955],[1.2,.3884],[1.25,.381],[1.3,.3732],[1.35,.3657],[1.4,.358],[1.5,.344],[1.55,.3376],
+    [1.6,.3315],[1.65,.326],[1.7,.3209],[1.75,.316],[1.8,.3117],[1.85,.3078],[1.9,.3042],[1.95,.301],[2,.298],[2.05,.2951],
+    [2.1,.2922],[2.15,.2892],[2.2,.2864],[2.25,.2835],[2.3,.2807],[2.35,.2779],[2.4,.2752],[2.45,.2725],[2.5,.2697],[2.55,.267],
+    [2.6,.2643],[2.65,.2615],[2.7,.2588],[2.75,.2561],[2.8,.2533],[2.85,.2506],[2.9,.2479],[2.95,.2451],[3,.2424],[3.1,.2368],
+    [3.2,.2313],[3.3,.2258],[3.4,.2205],[3.5,.2154],[3.6,.2106],[3.7,.206],[3.8,.2017],[3.9,.1975],[4,.1935],[4.2,.1861],
+    [4.4,.1793],[4.6,.173],[4.8,.1672],[5,.1618]];
+
+  // Drag coefficient at this Mach: a straight line between the two nearest rows.
+  function cdAt(table, mach) {
+    const n = table.length;
+    if (mach <= table[0][0]) return table[0][1];
+    if (mach >= table[n - 1][0]) return table[n - 1][1];
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (table[mid][0] <= mach) lo = mid; else hi = mid; }
+    const f = (mach - table[lo][0]) / (table[hi][0] - table[lo][0]);
+    return table[lo][1] + f * (table[hi][1] - table[lo][1]);
+  }
+
+  // Air density (dry air + water vapour) and the speed of sound.
+  function air(c) {
+    const tK = (c.t - 32) * 5 / 9 + 273.15, tC = tK - 273.15, p = c.p * PA_PER_INHG;
+    const vapour = 610.78 * Math.pow(10, 7.5 * tC / (tC + 237.3)) * (c.rh / 100);
+    return { density: (p - vapour) / (287.058 * tK) + vapour / (461.495 * tK), sound: 20.0468 * Math.sqrt(tK) };
+  }
+
+  // Fly the bullet to rangeM along the line of sight (RK4, 5 ms steps).
+  // p = {bc, drag, mv, sh}, c = {p, t, rh, ws, wd}. Returns null if it never gets there.
+  function fly(p, boreAngle, c, rangeM, inclineRad, dt) {
+    const table = p.drag === "G7" ? G7 : G1;
+    const dragFactor = Math.PI / (8 * p.bc * BC_TO_SI), a = air(c);
+    const gu = -GRAVITY * Math.sin(inclineRad), gw = -GRAVITY * Math.cos(inclineRad);
+    const windSpeed = c.ws * MPS_PER_MPH, from = rad(c.wd);
+    const downrange = -windSpeed * Math.cos(from);
+    const wz = -windSpeed * Math.sin(from), wu = downrange * Math.cos(inclineRad), ww = -downrange * Math.sin(inclineRad);
+    const rates = s => {
+      const ru = s[3] - wu, rw = s[4] - ww, rz = s[5] - wz;
+      const speed = Math.sqrt(ru * ru + rw * rw + rz * rz);
+      const k = dragFactor * a.density * cdAt(table, speed / a.sound) * speed;
+      return [s[3], s[4], s[5], -k * ru + gu, -k * rw + gw, -k * rz];
+    };
+    const add = (s, d, h) => s.map((x, i) => x + d[i] * h);
+    const v0 = p.mv * MPS_PER_FPS;
+    let s = [0, -p.sh * M_PER_INCH, 0, v0 * Math.cos(boreAngle), v0 * Math.sin(boreAngle), 0], t = 0;
+    while (t < MAX_FLIGHT_S) {
+      const prev = s;
+      const k1 = rates(s), k2 = rates(add(s, k1, dt / 2)), k3 = rates(add(s, k2, dt / 2)), k4 = rates(add(s, k3, dt));
+      s = s.map((x, i) => x + (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]) * dt / 6);
+      t += dt;
+      if (s[0] >= rangeM) {
+        const f = (rangeM - prev[0]) / (s[0] - prev[0]), at = i => prev[i] + f * (s[i] - prev[i]);
+        return { w: at(1), z: at(2), t: t - dt + f * dt, v: Math.hypot(at(3), at(4)), sound: a.sound };
+      }
+      if (s[3] <= 0) return null;
+    }
+    return null;
+  }
+
+  // The bore angle that makes the bullet cross the crosshair at the zero (standard air).
+  function zeroAngle(p) {
+    const std = { p: 29.92, t: 59, rh: 0, ws: 0, wd: 0 }, rangeM = p.zero * M_PER_YARD;
+    let angle = p.sh * M_PER_INCH / rangeM;
+    for (let i = 0; i < 10; i++) {
+      const r = fly(p, angle, std, rangeM, 0, 0.0025);
+      if (!r) return angle;
+      angle -= r.w / rangeM;
+      if (Math.abs(r.w) < 1e-5) break;
+    }
+    return angle;
+  }
+
+  // Miller gyroscopic stability (0 = no spin-drift data).
+  function stability(p, c) {
+    if (!p.tw || !(p.wt > 0) || !(p.len > 0) || !(p.dia > 0)) return 0;
+    const twistCal = Math.abs(p.tw) / p.dia, lengthCal = p.len / p.dia;
+    let sg = 30 * p.wt / (twistCal * twistCal * p.dia ** 3 * lengthCal * (1 + lengthCal * lengthCal));
+    sg *= Math.pow(p.mv / 2800, 1 / 3);
+    sg *= ((c.t + 460) / (59 + 460)) * (29.92 / c.p);
+    return sg;
+  }
+
+  // One shot: holds in mil (+ = up / right), like ballisticsSolve().
+  function solve(p, zero, c, rangeYd, inclineDeg = 0) {
+    const rangeM = rangeYd * M_PER_YARD;
+    const r = rangeM > 0 && fly(p, zero, c, rangeM, rad(inclineDeg), 0.005);
+    if (!r) return null;
+    const sg = stability(p, c);
+    let driftM = 0;
+    if (sg > 0) { const inch = 1.25 * (sg + 1.2) * Math.pow(r.t, 1.83); driftM = (p.tw > 0 ? inch : -inch) * M_PER_INCH; }
+    return {
+      elevMil: -Math.atan2(r.w, rangeM) * 1000,
+      windMil: -Math.atan2(r.z + driftM, rangeM) * 1000,
+      spinMil: -Math.atan2(driftM, rangeM) * 1000,
+      dropIn: r.w / M_PER_INCH,
+      tof: r.t, fps: r.v / MPS_PER_FPS, soundFps: r.sound / MPS_PER_FPS,
+    };
+  }
+  return { solve, zeroAngle };
+})();
+// SOLVER END
+
+// ================= Dope chart =================
+// Example: preset "FR 75 BTHP" in use, 64 F at 4000 ft, wind 8 mph from
+// 9 o'clock. The chart lists, every 50 yd, how far to hold up and how far to
+// hold for that wind, the same numbers the device would give on flat ground.
+// The last preset and weather are kept on the phone, so the chart still
+// works when the rangefinder is off or out of reach.
+const MOA_PER_MIL = 3.43775;
+let lastLink = null;   // { setup, preset, hold, unit, at } from the last connection
+try { lastLink = JSON.parse(localStorage.getItem("rf-last") || "null"); } catch (e) {}
+
+function rememberLink() {
+  if (demo || !state.setup || !state.status) return;
+  lastLink = { setup: state.setup, preset: state.status.preset, hold: state.status.hold, unit: state.status.unit, at: Date.now() };
+  try { localStorage.setItem("rf-last", JSON.stringify(lastLink)); } catch (e) {}
+}
+
+// Distances in the device's unit. Defaults: 100 to 800, every 50.
+function dopeRange() {
+  let r = { from: 100, to: 800, step: 50 };
+  try { r = Object.assign(r, JSON.parse(localStorage.getItem("rf-dope") || "{}")); } catch (e) {}
+  return r;
+}
+for (const id of ["dFrom", "dTo", "dStep"]) $(id).addEventListener("change", () => {
+  const r = { from: +$("dFrom").value, to: +$("dTo").value, step: +$("dStep").value };
+  if (!(r.from > 0 && r.to >= r.from && r.step >= 5 && r.to <= 2000)) { const d = dopeRange(); [$("dFrom").value, $("dTo").value, $("dStep").value] = [d.from, d.to, d.step]; return; }
+  try { localStorage.setItem("rf-dope", JSON.stringify(r)); } catch (e) {}
+  renderDope();
+});
+
+const zeroCache = new Map();   // the zero angle only depends on the preset, so work it out once
+
+function renderDope() {
+  const live = connected() && state.setup && state.status;
+  const src = live ? { setup: state.setup, preset: state.status.preset, hold: state.status.hold, unit: state.status.unit } : lastLink;
+  $("dopeDemo").hidden = !demo;
+  const range = dopeRange();
+  if (!["dFrom", "dTo", "dStep"].includes(document.activeElement && document.activeElement.id))
+    [$("dFrom").value, $("dTo").value, $("dStep").value] = [range.from, range.to, range.step];
+  const row = src && src.setup.presets && src.setup.presets[src.preset];
+  if (!row) {
+    $("dopeName").textContent = "No preset yet";
+    $("dopeSpec").textContent = "Connect once to load the preset in use.";
+    $("dopeAir").textContent = $("dopeNote").textContent = "";
+    $("dopeTable").innerHTML = "";
+    return;
+  }
+  const unit = src.unit || "yd", hold = src.hold || "MIL";
+  for (const id of ["dFromLbl", "dToLbl", "dStepLbl"]) $(id).textContent = { dFromLbl: "From", dToLbl: "To", dStepLbl: "Every" }[id] + ` (${unit})`;
+  const p = { name: row[0], bc: row[1], drag: row[2], mv: row[3], sh: row[4], zero: row[5], tw: row[6] || 0, wt: row[7] || 0, len: row[8] || 0, dia: row[9] || 0 };
+  const w = src.setup.wx || { p: 29.92, t: 59, rh: 0, ws: 0, wd: 0 };
+  const c = { p: w.p, t: w.t, rh: w.rh, ws: w.ws, wd: w.wd };
+  const key = JSON.stringify(row);
+  if (!zeroCache.has(key)) zeroCache.set(key, Ballistics.zeroAngle(p));
+  const zero = zeroCache.get(key);
+
+  $("dopeName").textContent = p.name;
+  $("dopeSpec").textContent = `${p.drag} ${(+p.bc).toFixed(3)} · ${p.mv} fps · ${p.zero} yd zero` + (p.tw ? ` · 1:${Math.abs(p.tw)} twist` : "");
+  const hour = (Math.round(w.wd / 30) % 12) || 12;
+  $("dopeAir").textContent = `${w.t} °F · ${w.p} inHg (~${w.elev ?? "?"} ft) · ${w.rh}% · wind ${w.ws} mph from ${hour} o'clock`;
+
+  // Holds in the device's unit: 1 decimal, none from 100 up (like the device's screen).
+  const h = mil => { const v = Math.abs(hold === "MOA" ? mil * MOA_PER_MIL : mil); return v >= 99.95 ? v.toFixed(0) : v.toFixed(1); };
+  // The U/D or L/R letter, left off when the hold rounds to 0.0.
+  const dir = (mil, plus, minus) => h(mil) === "0.0" ? "" : `<small>${mil >= 0 ? plus : minus}</small>`;
+  const yd = d => unit === "m" ? d / 0.9144 : d;
+  const full10 = Object.assign({}, c, { ws: 10, wd: 90 });   // 10 mph straight from the right ("full value")
+  let html = `<thead><tr><th>${unit}</th><th>Elev<br>${hold}</th><th>Wind<br>${w.ws} mph</th><th>10 mph<br>full</th><th>Speed<br>fps</th></tr></thead><tbody>`;
+  let anySub = false, failed = false;
+  const n = Math.min(80, Math.floor((range.to - range.from) / range.step) + 1);   // at most 80 rows
+  for (let i = 0; i < n; i++) {
+    const d = range.from + i * range.step;
+    const s = Ballistics.solve(p, zero, c, yd(d));
+    if (!s) { failed = true; break; }
+    const s10 = Ballistics.solve(p, zero, full10, yd(d));
+    const wind10 = s10.windMil - s10.spinMil;            // the wind part only (spin drift is in the Wind column)
+    const sub = s.fps < s.soundFps; anySub ||= sub;
+    const isZero = Math.abs(yd(d) - p.zero) < 0.5;
+    html += `<tr class="${sub ? "sub" : ""}${isZero ? " zero" : ""}"><td class="r">${d}</td>` +
+      `<td class="e">${dir(s.elevMil, "U", "D")}${h(s.elevMil)}</td>` +
+      `<td>${dir(s.windMil, "R", "L")}${h(s.windMil)}</td>` +
+      `<td>${h(wind10)}</td><td>${Math.round(s.fps)}</td></tr>`;
+  }
+  $("dopeTable").innerHTML = html + "</tbody>";
+
+  const notes = [];
+  notes.push(demo ? "Demo numbers." : live ? "Live from the rangefinder." : `From the last connection, ${new Date(lastLink.at).toLocaleString()}.`);
+  notes.push(`Wind includes spin drift. "10 mph full" = a 10 mph wind straight across: half it for 5 mph, double it for 20.`);
+  if (anySub) notes.push("Grey rows: the bullet has slowed below the speed of sound, so expect more spread.");
+  if (failed) notes.push("The bullet doesn't reach the longer distances.");
+  $("dopeNote").textContent = notes.join(" ");
+}
 
 // ================= Weather =================
 // Wind direction on the shooter's clock, as the device wants it: degrees the
@@ -619,8 +882,12 @@ function renderPresets() {
   const box = $("presetList");
   const list = state.setup && state.setup.presets;
   if (!list) {
+    // No "setup" channel: either very old firmware, or (more likely) the
+    // iPhone is still using the channel list it saved when it first paired.
     box.innerHTML = connected() && !chars.setup && !demo
-      ? '<p class="hint">Update the rangefinder firmware to 0.9.5 or later to edit presets here.</p>'
+      ? '<p class="hint"><b>The phone can\'t see the presets channel.</b> It is probably using an old saved list of the device\'s channels. ' +
+        'Fix: on the rangefinder, Menu &rarr; Forget phones. On the iPhone, Settings &rarr; Bluetooth &rarr; (i) next to Rangefinder &rarr; Forget This Device. ' +
+        'Then reload this page, tap Connect and type the new code. (Needs rangefinder firmware 0.9.5 or later.)</p>'
       : '<p class="hint">Connect to see the presets.</p>';
     return;
   }
@@ -736,7 +1003,7 @@ $("demoBtn").addEventListener("click", () => {
 // sw.js keeps a copy of this page on the phone (see the notes in that file).
 // Change APP_VERSION with every upload, so the Device tab shows which copy
 // the phone is running.
-const APP_VERSION = "1.2 (2026-09-26)";
+const APP_VERSION = "1.4 (2026-11-30)";
 $("appVersion").textContent = APP_VERSION;
 
 function setOffline(text) { $("offline").textContent = text; }

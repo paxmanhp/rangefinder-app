@@ -13,7 +13,8 @@
   "Rangefinder", and type the 6-digit code from the device's screen the first
   time. After that the page:
     - shows every shot the moment it happens (distance, holds, incline, cant)
-    - shows a dope chart (holds for a list of distances) for the preset in use
+    - a dope chart: type the conditions (no rangefinder needed) and it works
+      out the holds; tap a hold to save your own confirmed number instead
     - sends weather and wind (typed in, or fetched for where you are)
     - edits the presets and picks the active one
     - sets MIL/MOA and yards/metres
@@ -26,24 +27,14 @@
   made-up numbers so you can see the layout. They are marked DEMO.
 -->
 <style>
+/* Dark theme only (Paxton, 2026-11-30): easier on the eyes outdoors at dawn/dusk
+   and keeps the screen from lighting up your face. */
 :root {
-  --bg: #f1f3f0; --surface: #ffffff; --raised: #e7ebe6; --ink: #121a16; --muted: #5f6d66;
-  --line: #d4dbd5; --accent: #a85f00; --accent-ink: #ffffff; --ok: #1d8a4c; --bad: #c0392b;
+  --bg: #0f1412; --surface: #171e1b; --raised: #202925; --ink: #e9f0eb; --muted: #8e9e96;
+  --line: #2b3531; --accent: #f3a53a; --accent-ink: #1b1204; --ok: #58cf8b; --bad: #ff7b6b;
   --num: ui-rounded, "SF Pro Rounded", -apple-system, system-ui, sans-serif;
   --text: -apple-system, system-ui, "Segoe UI", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0f1412; --surface: #171e1b; --raised: #202925; --ink: #e9f0eb; --muted: #8e9e96;
-    --line: #2b3531; --accent: #f3a53a; --accent-ink: #1b1204; --ok: #58cf8b; --bad: #ff7b6b;
-    color-scheme: dark;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #0f1412; --surface: #171e1b; --raised: #202925; --ink: #e9f0eb; --muted: #8e9e96;
-  --line: #2b3531; --accent: #f3a53a; --accent-ink: #1b1204; --ok: #58cf8b; --bad: #ff7b6b;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -115,6 +106,9 @@ table.dope td small { color: var(--muted); font-weight: 650; font-size: 12px; ma
 table.dope tr.zero td { background: var(--raised); }
 table.dope tr.sub td { color: var(--muted); }
 table.dope tr.sub td.e { color: var(--muted); }
+table.dope td.tap { cursor: pointer; }
+table.dope td.mine, table.dope tr.sub td.mine { color: var(--ok); text-decoration: underline dotted; text-underline-offset: 4px; }
+table.dope td.empty { padding: 18px 16px 6px; text-align: center; color: var(--muted); font-size: 15px; white-space: normal; }
 .range-fields { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 
 /* ---- forms ---- */
@@ -187,20 +181,41 @@ dialog h2 { margin: 0 0 12px; font-size: 19px; }
 </section>
 
 <!-- ================= Dope chart ================= -->
-<!-- The holds for a list of distances, for the preset IN USE on the device and
-     the weather and wind it has. Worked out on the phone with a copy of the
-     device's own solver (see "Dope chart" in the script). -->
+<!-- A dope chart that works WITHOUT the rangefinder: type the conditions,
+     pick a preset, and the phone works out the holds with a copy of the
+     device's own solver (see "Dope chart" in the script). Tap any hold to
+     put in the number you confirmed at the range instead. -->
 <section id="tab-dope" hidden>
+  <div class="card">
+    <span class="label">Conditions</span>
+    <div class="fields">
+      <label class="field wide"><span>Preset</span><select id="cPreset"></select></label>
+      <label class="field"><span>Wind speed (mph)</span><input id="cWs" type="number" inputmode="decimal" min="0" max="60" step="1" placeholder="0"></label>
+      <label class="field"><span>Wind from (o'clock)</span><select id="cWd"><option value="">--</option><option>12</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option></select></label>
+      <label class="field"><span>Elevation (ft)</span><input id="cElev" type="number" inputmode="numeric" min="-1000" max="15000" step="100"></label>
+      <label class="field"><span>Temperature (°F)</span><input id="cT" type="number" inputmode="decimal" min="-40" max="130" step="1"></label>
+    </div>
+    <div class="row">
+      <div class="seg" id="cHold"><button data-v="MIL" aria-pressed="false">MIL</button><button data-v="MOA" aria-pressed="false">MOA</button></div>
+      <div class="seg" id="cUnit"><button data-v="yd" aria-pressed="false">Yards</button><button data-v="m" aria-pressed="false">Metres</button></div>
+    </div>
+    <div class="row">
+      <button class="btn" id="cFromDevice" disabled>Fill from rangefinder</button>
+      <button class="btn" id="cClear">Clear</button>
+    </div>
+  </div>
+
   <div class="card">
     <div class="dope-head">
       <div class="row" style="align-items:center"><span class="label">Dope chart</span><span id="dopeDemo" hidden style="flex:0"><span class="demo-tag">DEMO</span></span></div>
       <div class="name" id="dopeName">No preset yet</div>
-      <div class="spec" id="dopeSpec">Connect once to load the preset in use.</div>
+      <div class="spec" id="dopeSpec"></div>
       <div class="spec" id="dopeAir"></div>
     </div>
     <div class="dope-wrap"><table class="dope" id="dopeTable"></table></div>
     <p class="hint" id="dopeNote"></p>
   </div>
+
   <div class="card">
     <span class="label">Distances</span>
     <div class="range-fields">
@@ -208,9 +223,24 @@ dialog h2 { margin: 0 0 12px; font-size: 19px; }
       <label class="field"><span id="dToLbl">To</span><input id="dTo" type="number" inputmode="numeric" min="50" max="2000" step="25"></label>
       <label class="field"><span id="dStepLbl">Every</span><input id="dStep" type="number" inputmode="numeric" min="5" max="500" step="5"></label>
     </div>
-    <p class="hint">Flat ground (no incline). On the device, the incline at the moment of the shot is added in.</p>
+    <p class="hint">Flat ground (no incline). Humidity is taken as 50% (it moves the holds by less than 0.05 mil).</p>
   </div>
 </section>
+
+<dialog id="mineDlg">
+  <form method="dialog" id="mineForm">
+    <h2 id="mineTitle">Your hold</h2>
+    <p class="hint" id="mineCalc"></p>
+    <div class="seg" id="mineDir" style="margin:10px 0"><button type="button" data-v="1" aria-pressed="false">Up</button><button type="button" data-v="-1" aria-pressed="false">Down</button></div>
+    <label class="field"><span id="mineLbl">Hold</span><input id="mineVal" type="number" inputmode="decimal" min="0" max="200" step="0.1"></label>
+    <p class="hint" id="mineWhen" style="margin-top:8px"></p>
+    <div class="row" style="margin-top:12px">
+      <button class="btn" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn" id="mineClear" type="button">Use calculated</button>
+      <button class="btn primary" id="mineSave" value="save">Save</button>
+    </div>
+  </form>
+</dialog>
 
 <!-- ================= Weather ================= -->
 <section id="tab-weather" hidden>
@@ -653,96 +683,196 @@ const Ballistics = (() => {
 // SOLVER END
 
 // ================= Dope chart =================
-// Example: preset "FR 75 BTHP" in use, 64 F at 4000 ft, wind 8 mph from
-// 9 o'clock. The chart lists, every 50 yd, how far to hold up and how far to
-// hold for that wind, the same numbers the device would give on flat ground.
-// The last preset and weather are kept on the phone, so the chart still
-// works when the rangefinder is off or out of reach.
+// Works with or without the rangefinder. Example: you type wind 8 mph from
+// 9 o'clock, 4000 ft, 64 F, pick "FR 75 BTHP", and the chart lists, every
+// 50 yd, how far to hold up and for that wind: the same numbers the device
+// would give on flat ground.
+// At the range you find you really needed U3.3 at 500 yd, not the
+// calculated U3.1: tap that cell and type 3.3. It's saved on the phone for
+// that preset and distance, and shown in green instead of the calculated one.
 const MOA_PER_MIL = 3.43775;
-let lastLink = null;   // { setup, preset, hold, unit, at } from the last connection
-try { lastLink = JSON.parse(localStorage.getItem("rf-last") || "null"); } catch (e) {}
+const DEFAULT_PRESET = ["FR 75 BTHP", 0.355, "G1", 2750, 2.625, 100, 7, 75, 0.99, 0.224];   // the device's built-in one
 
+// The presets from the last connection, so they're there without the rangefinder.
+let lastLink = null;   // { setup, preset, hold, unit, at }
+try { lastLink = JSON.parse(localStorage.getItem("rf-last") || "null"); } catch (e) {}
 function rememberLink() {
   if (demo || !state.setup || !state.status) return;
   lastLink = { setup: state.setup, preset: state.status.preset, hold: state.status.hold, unit: state.status.unit, at: Date.now() };
   try { localStorage.setItem("rf-last", JSON.stringify(lastLink)); } catch (e) {}
 }
 
-// Distances in the device's unit. Defaults: 100 to 800, every 50.
-function dopeRange() {
-  let r = { from: 100, to: 800, step: 50 };
-  try { r = Object.assign(r, JSON.parse(localStorage.getItem("rf-dope") || "{}")); } catch (e) {}
-  return r;
+// Everything typed on the Dope tab, kept on the phone. Starts blank.
+function loadJson(key, dflt) { try { return Object.assign(dflt, JSON.parse(localStorage.getItem(key) || "{}")); } catch (e) { return dflt; } }
+const dope = loadJson("rf-dope", { from: 100, to: 800, step: 50, preset: "", ws: "", wd: "", elev: "", t: "", hold: "", unit: "" });
+const mine = loadJson("rf-mine", {});   // { presetName: { "yd:500": { e: mil, w: mil, ce: "conditions", cw: "conditions" } } }
+const saveDope = () => { try { localStorage.setItem("rf-dope", JSON.stringify(dope)); } catch (e) {} };
+const saveMine = () => { try { localStorage.setItem("rf-mine", JSON.stringify(mine)); } catch (e) {} };
+
+function presetList() {
+  if (state.setup && state.setup.presets) return state.setup.presets;
+  if (lastLink && lastLink.setup && lastLink.setup.presets) return lastLink.setup.presets;
+  return [DEFAULT_PRESET];
 }
+// The preset picked on this tab; until one is picked, the one in use on the device.
+function dopePreset() {
+  const list = presetList();
+  const inUse = state.status ? state.status.preset : lastLink ? lastLink.preset : 0;
+  return list.find(r => r[0] === dope.preset) || list[inUse] || list[0];
+}
+const dopeHold = () => dope.hold || (state.status && state.status.hold) || (lastLink && lastLink.hold) || "MIL";
+const dopeUnit = () => dope.unit || (state.status && state.status.unit) || (lastLink && lastLink.unit) || "yd";
+
+// ---- typing in the conditions ----
+const COND = { cWs: "ws", cWd: "wd", cElev: "elev", cT: "t" };
+for (const [id, key] of Object.entries(COND)) $(id).addEventListener("input", () => { dope[key] = $(id).value; saveDope(); renderDope(); });
+$("cPreset").addEventListener("change", () => { dope.preset = $("cPreset").value; saveDope(); renderDope(); });
+$("cHold").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { dope.hold = b.dataset.v; saveDope(); renderDope(); } });
+$("cUnit").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { dope.unit = b.dataset.v; saveDope(); renderDope(); } });
+$("cClear").addEventListener("click", () => { for (const key of Object.values(COND)) dope[key] = ""; saveDope(); renderDope(); });
+// Copy the weather and wind the rangefinder is using.
+$("cFromDevice").addEventListener("click", async () => {
+  if (!demo) await refreshSetup();
+  const w = state.setup && state.setup.wx;
+  if (!w) return;
+  Object.assign(dope, { ws: String(w.ws), wd: String((Math.round(w.wd / 30) % 12) || 12), elev: String(w.elev), t: String(w.t) });
+  saveDope(); render();
+});
 for (const id of ["dFrom", "dTo", "dStep"]) $(id).addEventListener("change", () => {
   const r = { from: +$("dFrom").value, to: +$("dTo").value, step: +$("dStep").value };
-  if (!(r.from > 0 && r.to >= r.from && r.step >= 5 && r.to <= 2000)) { const d = dopeRange(); [$("dFrom").value, $("dTo").value, $("dStep").value] = [d.from, d.to, d.step]; return; }
-  try { localStorage.setItem("rf-dope", JSON.stringify(r)); } catch (e) {}
-  renderDope();
+  if (r.from > 0 && r.to >= r.from && r.step >= 5 && r.to <= 2000) Object.assign(dope, r);
+  saveDope(); renderDope();
 });
 
 const zeroCache = new Map();   // the zero angle only depends on the preset, so work it out once
+let dopeRows = [];              // what's on screen, for the tap-to-edit dialog
 
 function renderDope() {
-  const live = connected() && state.setup && state.status;
-  const src = live ? { setup: state.setup, preset: state.status.preset, hold: state.status.hold, unit: state.status.unit } : lastLink;
   $("dopeDemo").hidden = !demo;
-  const range = dopeRange();
-  if (!["dFrom", "dTo", "dStep"].includes(document.activeElement && document.activeElement.id))
-    [$("dFrom").value, $("dTo").value, $("dStep").value] = [range.from, range.to, range.step];
-  const row = src && src.setup.presets && src.setup.presets[src.preset];
-  if (!row) {
-    $("dopeName").textContent = "No preset yet";
-    $("dopeSpec").textContent = "Connect once to load the preset in use.";
-    $("dopeAir").textContent = $("dopeNote").textContent = "";
-    $("dopeTable").innerHTML = "";
+  $("cFromDevice").disabled = !connected();
+  // Put the saved values in the boxes (but not into the one being typed in).
+  const typing = document.activeElement && document.activeElement.id;
+  for (const [id, key] of Object.entries(COND)) if (id !== typing) $(id).value = dope[key];
+  for (const id of ["dFrom", "dTo", "dStep"]) if (id !== typing) $(id).value = dope[id.slice(1).toLowerCase()];
+  const list = presetList(), row = dopePreset();
+  $("cPreset").innerHTML = list.map(r => `<option${r === row ? " selected" : ""}>${escapeHtml(r[0])}</option>`).join("");
+  const hold = dopeHold(), unit = dopeUnit();
+  for (const b of $("cHold").children) b.setAttribute("aria-pressed", String(b.dataset.v === hold));
+  for (const b of $("cUnit").children) b.setAttribute("aria-pressed", String(b.dataset.v === unit));
+  for (const [id, word] of [["dFromLbl", "From"], ["dToLbl", "To"], ["dStepLbl", "Every"]]) $(id).textContent = `${word} (${unit})`;
+
+  const p = { name: row[0], bc: row[1], drag: row[2], mv: row[3], sh: row[4], zero: row[5], tw: row[6] || 0, wt: row[7] || 0, len: row[8] || 0, dia: row[9] || 0 };
+  $("dopeName").textContent = p.name;
+  $("dopeSpec").textContent = `${p.drag} ${(+p.bc).toFixed(3)} · ${p.mv} fps · ${p.zero} yd zero` + (p.tw ? ` · 1:${Math.abs(p.tw)} twist` : "");
+
+  // Blank until there's an elevation and a temperature. No wind typed = no wind.
+  const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
+  const elev = num(dope.elev), t = num(dope.t), ws = num(dope.ws) || 0, hour = num(dope.wd);
+  dopeRows = [];
+  if (elev == null || t == null || (ws > 0 && hour == null)) {
+    $("dopeAir").textContent = "";
+    $("dopeTable").innerHTML = `<tbody><tr><td class="empty">${elev == null || t == null
+      ? "Type the elevation and temperature above to fill in the chart."
+      : "Pick where the wind comes from (o'clock)."}</td></tr></tbody>`;
+    $("dopeNote").textContent = "";
     return;
   }
-  const unit = src.unit || "yd", hold = src.hold || "MIL";
-  for (const id of ["dFromLbl", "dToLbl", "dStepLbl"]) $(id).textContent = { dFromLbl: "From", dToLbl: "To", dStepLbl: "Every" }[id] + ` (${unit})`;
-  const p = { name: row[0], bc: row[1], drag: row[2], mv: row[3], sh: row[4], zero: row[5], tw: row[6] || 0, wt: row[7] || 0, len: row[8] || 0, dia: row[9] || 0 };
-  const w = src.setup.wx || { p: 29.92, t: 59, rh: 0, ws: 0, wd: 0 };
-  const c = { p: w.p, t: w.t, rh: w.rh, ws: w.ws, wd: w.wd };
+  const c = { p: pressureForElevation(elev), t, rh: 50, ws, wd: hour == null ? 0 : (hour % 12) * 30 };
+  const condText = `${elev} ft · ${t} °F · wind ${ws} mph` + (ws > 0 ? ` from ${hour} o'clock` : "");
+  $("dopeAir").textContent = condText;
+
   const key = JSON.stringify(row);
   if (!zeroCache.has(key)) zeroCache.set(key, Ballistics.zeroAngle(p));
   const zero = zeroCache.get(key);
+  const my = mine[p.name] || {};
 
-  $("dopeName").textContent = p.name;
-  $("dopeSpec").textContent = `${p.drag} ${(+p.bc).toFixed(3)} · ${p.mv} fps · ${p.zero} yd zero` + (p.tw ? ` · 1:${Math.abs(p.tw)} twist` : "");
-  const hour = (Math.round(w.wd / 30) % 12) || 12;
-  $("dopeAir").textContent = `${w.t} °F · ${w.p} inHg (~${w.elev ?? "?"} ft) · ${w.rh}% · wind ${w.ws} mph from ${hour} o'clock`;
-
-  // Holds in the device's unit: 1 decimal, none from 100 up (like the device's screen).
+  // Holds in the chosen unit: 1 decimal, none from 100 up (like the device's screen).
   const h = mil => { const v = Math.abs(hold === "MOA" ? mil * MOA_PER_MIL : mil); return v >= 99.95 ? v.toFixed(0) : v.toFixed(1); };
   // The U/D or L/R letter, left off when the hold rounds to 0.0.
   const dir = (mil, plus, minus) => h(mil) === "0.0" ? "" : `<small>${mil >= 0 ? plus : minus}</small>`;
   const yd = d => unit === "m" ? d / 0.9144 : d;
   const full10 = Object.assign({}, c, { ws: 10, wd: 90 });   // 10 mph straight from the right ("full value")
-  let html = `<thead><tr><th>${unit}</th><th>Elev<br>${hold}</th><th>Wind<br>${w.ws} mph</th><th>10 mph<br>full</th><th>Speed<br>fps</th></tr></thead><tbody>`;
-  let anySub = false, failed = false;
-  const n = Math.min(80, Math.floor((range.to - range.from) / range.step) + 1);   // at most 80 rows
+  let html = `<thead><tr><th>${unit}</th><th>Elev<br>${hold}</th><th>Wind<br>${ws} mph</th><th>10 mph<br>full</th><th>Speed<br>fps</th></tr></thead><tbody>`;
+  let anySub = false, failed = false, anyMine = false;
+  const n = Math.min(80, Math.floor((dope.to - dope.from) / dope.step) + 1);   // at most 80 rows
   for (let i = 0; i < n; i++) {
-    const d = range.from + i * range.step;
+    const d = dope.from + i * dope.step;
     const s = Ballistics.solve(p, zero, c, yd(d));
     if (!s) { failed = true; break; }
     const s10 = Ballistics.solve(p, zero, full10, yd(d));
     const wind10 = s10.windMil - s10.spinMil;            // the wind part only (spin drift is in the Wind column)
     const sub = s.fps < s.soundFps; anySub ||= sub;
     const isZero = Math.abs(yd(d) - p.zero) < 0.5;
+    const m = my[unit + ":" + d] || {};
+    const e = m.e ?? s.elevMil, w = m.w ?? s.windMil;
+    anyMine ||= m.e != null || m.w != null;
+    dopeRows.push({ d, s, cond: condText });
     html += `<tr class="${sub ? "sub" : ""}${isZero ? " zero" : ""}"><td class="r">${d}</td>` +
-      `<td class="e">${dir(s.elevMil, "U", "D")}${h(s.elevMil)}</td>` +
-      `<td>${dir(s.windMil, "R", "L")}${h(s.windMil)}</td>` +
+      `<td class="e tap${m.e != null ? " mine" : ""}" data-row="${dopeRows.length - 1}" data-k="e">${dir(e, "U", "D")}${h(e)}</td>` +
+      `<td class="tap${m.w != null ? " mine" : ""}" data-row="${dopeRows.length - 1}" data-k="w">${dir(w, "R", "L")}${h(w)}</td>` +
       `<td>${h(wind10)}</td><td>${Math.round(s.fps)}</td></tr>`;
   }
   $("dopeTable").innerHTML = html + "</tbody>";
 
   const notes = [];
-  notes.push(demo ? "Demo numbers." : live ? "Live from the rangefinder." : `From the last connection, ${new Date(lastLink.at).toLocaleString()}.`);
+  if (demo) notes.push("Demo preset.");
+  notes.push("Tap a hold to put in your own (from the range).");
+  if (anyMine) notes.push("Green = your own hold.");
   notes.push(`Wind includes spin drift. "10 mph full" = a 10 mph wind straight across: half it for 5 mph, double it for 20.`);
   if (anySub) notes.push("Grey rows: the bullet has slowed below the speed of sound, so expect more spread.");
   if (failed) notes.push("The bullet doesn't reach the longer distances.");
   $("dopeNote").textContent = notes.join(" ");
 }
+
+// ---- your own holds: tap a cell ----
+let mineEdit = null;   // { name, slot, k, calc, cond }
+$("dopeTable").addEventListener("click", e => {
+  const td = e.target.closest("td.tap");
+  if (!td) return;
+  const r = dopeRows[+td.dataset.row], k = td.dataset.k, name = dopePreset()[0];
+  const hold = dopeHold(), unit = dopeUnit(), slot = unit + ":" + r.d;
+  const calc = k === "e" ? r.s.elevMil : r.s.windMil;
+  const saved = ((mine[name] || {})[slot] || {})[k];
+  const cur = saved ?? calc;
+  const toUnit = mil => hold === "MOA" ? mil * MOA_PER_MIL : mil;
+  mineEdit = { name, slot, k, cond: r.cond };
+  $("mineTitle").textContent = `${r.d} ${unit}: ${k === "e" ? "elevation" : "wind"}`;
+  const [plus, minus] = k === "e" ? ["Up", "Down"] : ["Right", "Left"];
+  $("mineDir").children[0].textContent = plus;
+  $("mineDir").children[1].textContent = minus;
+  setMineDir(cur >= 0 ? 1 : -1);
+  $("mineLbl").textContent = `Hold (${hold})`;
+  $("mineVal").value = Math.abs(toUnit(cur)).toFixed(1);
+  $("mineCalc").textContent = `Calculated: ${calc >= 0 ? plus : minus} ${Math.abs(toUnit(calc)).toFixed(1)} ${hold}`;
+  const when = saved != null && mine[name][slot]["c" + k];
+  $("mineWhen").textContent = when ? `Yours, saved in: ${when}` : `Will be saved with: ${r.cond}`;
+  $("mineClear").hidden = saved == null;
+  $("mineDlg").showModal();
+});
+let mineSign = 1;
+// Enter on the keyboard = Save (otherwise the form would take it as the first button, Cancel).
+$("mineVal").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("mineSave").click(); } });
+function setMineDir(sign) {
+  mineSign = sign;
+  for (const b of $("mineDir").children) b.setAttribute("aria-pressed", String(+b.dataset.v === sign));
+}
+$("mineDir").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setMineDir(+b.dataset.v); });
+$("mineForm").addEventListener("submit", e => {
+  if (!e.submitter || e.submitter.value !== "save" || !mineEdit) return;
+  const v = parseFloat($("mineVal").value);
+  if (isNaN(v)) return;
+  const mil = mineSign * (dopeHold() === "MOA" ? v / MOA_PER_MIL : v);   // kept in mil, so MIL <-> MOA still works
+  const slots = mine[mineEdit.name] ||= {};
+  const one = slots[mineEdit.slot] ||= {};
+  one[mineEdit.k] = mil;
+  one["c" + mineEdit.k] = mineEdit.cond;
+  saveMine(); renderDope();
+});
+$("mineClear").addEventListener("click", () => {
+  const one = ((mine[mineEdit.name] || {})[mineEdit.slot]) || {};
+  delete one[mineEdit.k]; delete one["c" + mineEdit.k];
+  saveMine(); $("mineDlg").close(); renderDope();
+});
 
 // ================= Weather =================
 // Wind direction on the shooter's clock, as the device wants it: degrees the
@@ -1003,7 +1133,7 @@ $("demoBtn").addEventListener("click", () => {
 // sw.js keeps a copy of this page on the phone (see the notes in that file).
 // Change APP_VERSION with every upload, so the Device tab shows which copy
 // the phone is running.
-const APP_VERSION = "1.4 (2026-11-30)";
+const APP_VERSION = "1.5 (2026-11-30)";
 $("appVersion").textContent = APP_VERSION;
 
 function setOffline(text) { $("offline").textContent = text; }

@@ -791,16 +791,13 @@ function renderDope() {
   // The U/D or L/R letter, left off when the hold rounds to 0.0.
   const dir = (mil, plus, minus) => h(mil) === "0.0" ? "" : `<small>${mil >= 0 ? plus : minus}</small>`;
   const yd = d => unit === "m" ? d / 0.9144 : d;
-  const full10 = Object.assign({}, c, { ws: 10, wd: 90 });   // 10 mph straight from the right ("full value")
-  let html = `<thead><tr><th>${unit}</th><th>Elev<br>${hold}</th><th>Wind<br>${ws} mph</th><th>10 mph<br>full</th><th>Speed<br>fps</th></tr></thead><tbody>`;
+  let html = `<thead><tr><th>${unit}</th><th>Elev<br>${hold}</th><th>Wind<br>${ws} mph</th><th>Speed<br>fps</th></tr></thead><tbody>`;
   let anySub = false, failed = false, anyMine = false;
   const n = Math.min(80, Math.floor((dope.to - dope.from) / dope.step) + 1);   // at most 80 rows
   for (let i = 0; i < n; i++) {
     const d = dope.from + i * dope.step;
     const s = Ballistics.solve(p, zero, c, yd(d));
     if (!s) { failed = true; break; }
-    const s10 = Ballistics.solve(p, zero, full10, yd(d));
-    const wind10 = s10.windMil - s10.spinMil;            // the wind part only (spin drift is in the Wind column)
     const sub = s.fps < s.soundFps; anySub ||= sub;
     const isZero = Math.abs(yd(d) - p.zero) < 0.5;
     const m = my[unit + ":" + d] || {};
@@ -810,7 +807,7 @@ function renderDope() {
     html += `<tr class="${sub ? "sub" : ""}${isZero ? " zero" : ""}"><td class="r">${d}</td>` +
       `<td class="e tap${m.e != null ? " mine" : ""}" data-row="${dopeRows.length - 1}" data-k="e">${dir(e, "U", "D")}${h(e)}</td>` +
       `<td class="tap${m.w != null ? " mine" : ""}" data-row="${dopeRows.length - 1}" data-k="w">${dir(w, "R", "L")}${h(w)}</td>` +
-      `<td>${h(wind10)}</td><td>${Math.round(s.fps)}</td></tr>`;
+      `<td>${Math.round(s.fps)}</td></tr>`;
   }
   $("dopeTable").innerHTML = html + "</tbody>";
 
@@ -818,7 +815,7 @@ function renderDope() {
   if (demo) notes.push("Demo preset.");
   notes.push("Tap a hold to put in your own (from the range).");
   if (anyMine) notes.push("Green = your own hold.");
-  notes.push(`Wind includes spin drift. "10 mph full" = a 10 mph wind straight across: half it for 5 mph, double it for 20.`);
+  notes.push("Wind includes spin drift.");
   if (anySub) notes.push("Grey rows: the bullet has slowed below the speed of sound, so expect more spread.");
   if (failed) notes.push("The bullet doesn't reach the longer distances.");
   $("dopeNote").textContent = notes.join(" ");
@@ -1133,7 +1130,7 @@ $("demoBtn").addEventListener("click", () => {
 // sw.js keeps a copy of this page on the phone (see the notes in that file).
 // Change APP_VERSION with every upload, so the Device tab shows which copy
 // the phone is running.
-const APP_VERSION = "1.5 (2026-11-30)";
+const APP_VERSION = "1.6 (2026-11-30)";
 $("appVersion").textContent = APP_VERSION;
 
 function setOffline(text) { $("offline").textContent = text; }

@@ -15,6 +15,7 @@
     - shows every shot the moment it happens (distance, holds, incline, cant)
     - a dope chart: type the conditions (no rangefinder needed) and it works
       out the holds; tap a hold to save your own confirmed number instead
+    - truing: works out the real muzzle velocity from those saved holds
     - sends weather and wind (typed in, or fetched for where you are)
     - edits the presets and picks the active one
     - sets MIL/MOA and yards/metres
@@ -108,6 +109,9 @@ table.dope tr.sub td { color: var(--muted); }
 table.dope tr.sub td.e { color: var(--muted); }
 table.dope td.tap { cursor: pointer; }
 table.dope td.mine, table.dope tr.sub td.mine { color: var(--ok); text-decoration: underline dotted; text-underline-offset: 4px; }
+.true-mv { font-family: var(--num); font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.05; }
+.true-mv small { font-size: 18px; color: var(--muted); margin-left: 6px; }
+.true-list { margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; display: grid; gap: 4px; }
 table.dope td.empty { padding: 18px 16px 6px; text-align: center; color: var(--muted); font-size: 15px; white-space: normal; }
 .range-fields { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 
@@ -214,6 +218,15 @@ dialog h2 { margin: 0 0 12px; font-size: 19px; }
     </div>
     <div class="dope-wrap"><table class="dope" id="dopeTable"></table></div>
     <p class="hint" id="dopeNote"></p>
+  </div>
+
+  <!-- Truing: find the muzzle velocity that matches the elevation holds you
+       saved from real shots, and put it into the preset on the rangefinder. -->
+  <div class="card">
+    <span class="label">Truing (muzzle velocity)</span>
+    <div id="trueBody" style="display:grid;gap:12px"></div>
+    <button class="btn primary" id="trueSave" hidden>Update preset on rangefinder</button>
+    <p class="msg" id="trueMsg"></p>
   </div>
 
   <div class="card">
@@ -755,6 +768,7 @@ function renderDope() {
   for (const [id, key] of Object.entries(COND)) if (id !== typing) $(id).value = dope[key];
   for (const id of ["dFrom", "dTo", "dStep"]) if (id !== typing) $(id).value = dope[id.slice(1).toLowerCase()];
   const list = presetList(), row = dopePreset();
+  renderTruing(row);
   $("cPreset").innerHTML = list.map(r => `<option${r === row ? " selected" : ""}>${escapeHtml(r[0])}</option>`).join("");
   const hold = dopeHold(), unit = dopeUnit();
   for (const b of $("cHold").children) b.setAttribute("aria-pressed", String(b.dataset.v === hold));
@@ -803,7 +817,7 @@ function renderDope() {
     const m = my[unit + ":" + d] || {};
     const e = m.e ?? s.elevMil, w = m.w ?? s.windMil;
     anyMine ||= m.e != null || m.w != null;
-    dopeRows.push({ d, s, cond: condText });
+    dopeRows.push({ d, s, cond: condText, condNum: { elev, t, ws, hour: hour == null ? 0 : hour } });
     html += `<tr class="${sub ? "sub" : ""}${isZero ? " zero" : ""}"><td class="r">${d}</td>` +
       `<td class="e tap${m.e != null ? " mine" : ""}" data-row="${dopeRows.length - 1}" data-k="e">${dir(e, "U", "D")}${h(e)}</td>` +
       `<td class="tap${m.w != null ? " mine" : ""}" data-row="${dopeRows.length - 1}" data-k="w">${dir(w, "R", "L")}${h(w)}</td>` +
@@ -832,7 +846,7 @@ $("dopeTable").addEventListener("click", e => {
   const saved = ((mine[name] || {})[slot] || {})[k];
   const cur = saved ?? calc;
   const toUnit = mil => hold === "MOA" ? mil * MOA_PER_MIL : mil;
-  mineEdit = { name, slot, k, cond: r.cond };
+  mineEdit = { name, slot, k, cond: r.cond, condNum: r.condNum };
   $("mineTitle").textContent = `${r.d} ${unit}: ${k === "e" ? "elevation" : "wind"}`;
   const [plus, minus] = k === "e" ? ["Up", "Down"] : ["Right", "Left"];
   $("mineDir").children[0].textContent = plus;
@@ -863,12 +877,139 @@ $("mineForm").addEventListener("submit", e => {
   const one = slots[mineEdit.slot] ||= {};
   one[mineEdit.k] = mil;
   one["c" + mineEdit.k] = mineEdit.cond;
+  one["k" + mineEdit.k] = mineEdit.condNum;   // the same conditions as numbers, for truing
   saveMine(); renderDope();
 });
 $("mineClear").addEventListener("click", () => {
   const one = ((mine[mineEdit.name] || {})[mineEdit.slot]) || {};
-  delete one[mineEdit.k]; delete one["c" + mineEdit.k];
+  delete one[mineEdit.k]; delete one["c" + mineEdit.k]; delete one["k" + mineEdit.k];
   saveMine(); $("mineDlg").close(); renderDope();
+});
+
+// ================= Truing =================
+// The muzzle velocity on the box (or our estimate) is usually a bit off, and
+// that error grows with distance. Truing fixes it from real shots.
+// Example: the chart says U3.1 at 500 yd, but at the range you needed U3.3.
+// You save U3.3 in the chart. Here the app tries muzzle velocities until the
+// calculated hold at 500 yd (in the conditions you shot in) is U3.3: that
+// happens at about 2690 fps, so the bullet is really leaving at ~2690, not
+// 2750. Put 2690 into the preset and every distance comes out right.
+// With several saved holds it finds the velocity that fits them all best.
+// Only distances from 300 yd count: closer in, velocity hardly changes the hold.
+const TRUE_MIN_YD = 300;
+
+// Read the conditions saved with a hold. Holds saved by app 1.5 only have
+// them as text ("4000 ft · 64 °F · wind 8 mph from 9 o'clock"), so read that.
+function holdConditions(one) {
+  if (one.ke) return one.ke;
+  const m = /(-?[\d.]+) ft · (-?[\d.]+) °F · wind ([\d.]+) mph(?: from (\d+) o'clock)?/.exec(one.ce || "");
+  return m ? { elev: +m[1], t: +m[2], ws: +m[3], hour: m[4] ? +m[4] : 0 } : null;
+}
+
+// The saved elevation holds that truing can use, for this preset.
+function truingShots(name) {
+  const shots = [];
+  for (const [slot, one] of Object.entries(mine[name] || {})) {
+    if (one.e == null) continue;
+    const [unit, dist] = slot.split(":");
+    const yd = unit === "m" ? +dist / 0.9144 : +dist;
+    const k = holdConditions(one);
+    if (!k || yd < TRUE_MIN_YD) continue;
+    shots.push({ slot, yd, hold: one.e,
+                 c: { p: pressureForElevation(k.elev), t: k.t, rh: 50, ws: k.ws, wd: (k.hour % 12) * 30 } });
+  }
+  return shots;
+}
+
+// How far off the calculated holds are at this velocity: + = the calculated
+// holds are bigger than yours, so the bullet is really faster.
+function holdError(p, mv, shots, nudge) {
+  const q = Object.assign({}, p, { mv });
+  const zero = Ballistics.zeroAngle(q);
+  let sum = 0;
+  for (const sh of shots) {
+    const r = Ballistics.solve(q, zero, sh.c, sh.yd);
+    if (!r) return NaN;
+    sum += r.elevMil - (sh.hold + nudge);
+  }
+  return sum;
+}
+
+// Halve the gap until the velocity is within 0.5 fps (about 12 rounds).
+// A faster bullet drops less, so the error goes down as the velocity goes up.
+function solveVelocity(p, shots, nudge = 0) {
+  let lo = Math.max(500, p.mv - 800), hi = Math.min(5000, p.mv + 800);
+  if (!(holdError(p, lo, shots, nudge) > 0) || !(holdError(p, hi, shots, nudge) < 0)) return null;
+  while (hi - lo > 0.5) {
+    const mid = (lo + hi) / 2;
+    if (holdError(p, mid, shots, nudge) > 0) lo = mid; else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+const trueCache = new Map();
+let trueResult = null;   // { name, mv } ready to save
+let lastTrueMv = null;   // the velocity shown last time
+
+function renderTruing(row) {
+  const p = { name: row[0], bc: row[1], drag: row[2], mv: row[3], sh: row[4], zero: row[5], tw: row[6] || 0, wt: row[7] || 0, len: row[8] || 0, dia: row[9] || 0 };
+  const shots = truingShots(p.name);
+  trueResult = null;
+  $("trueSave").hidden = true;
+  if (!shots.length) {
+    $("trueBody").innerHTML = `<p class="hint">Shoot at a long distance (${TRUE_MIN_YD} yd or more; 500-600+ is best) and find the elevation that actually hits. ` +
+      `Tap that distance's Elev number in the chart above and save your hold. The app then works out the muzzle velocity that matches it.</p>`;
+    return;
+  }
+  const key = JSON.stringify([row, shots]);
+  if (!trueCache.has(key)) {
+    // Your holds are rounded to 0.1, so also try each one 0.05 higher and
+    // lower: that shows how sure the answer is.
+    trueCache.set(key, { mv: solveVelocity(p, shots), a: solveVelocity(p, shots, 0.05), b: solveVelocity(p, shots, -0.05) });
+  }
+  const t = trueCache.get(key);
+  const holdTxt = mil => `${mil >= 0 ? "U" : "D"}${Math.abs(dopeHold() === "MOA" ? mil * MOA_PER_MIL : mil).toFixed(1)}`;
+  const zero = Ballistics.zeroAngle(p);
+  const list = shots.sort((x, y) => x.yd - y.yd).map(sh => {
+    const calc = Ballistics.solve(p, zero, sh.c, sh.yd);
+    const one = mine[p.name][sh.slot];
+    return `<li>${sh.slot.replace(":", " ").replace(/^(\w+) (.*)$/, "$2 $1")}: yours ${holdTxt(sh.hold)}, calculated ${calc ? holdTxt(calc.elevMil) : "--"}` +
+           ` <span style="opacity:.75">(${escapeHtml(one.ce || "")})</span></li>`;
+  }).join("");
+  if (t.mv == null) {
+    $("trueBody").innerHTML = `<ul class="true-list">${list}</ul><p class="msg bad">No muzzle velocity within 800 fps of ${p.mv} fits these holds. ` +
+      `Check the zero distance, sight height and BC in the preset, and that the holds are saved at the right distances.</p>`;
+    return;
+  }
+  const mv = Math.round(t.mv), diff = mv - p.mv;
+  if (lastTrueMv != null && lastTrueMv !== mv) $("trueMsg").textContent = "";   // a new answer: drop the old "Saved" line
+  lastTrueMv = mv;
+  const spread = (t.a != null && t.b != null) ? Math.round(Math.abs(t.a - t.b) / 2) : null;
+  $("trueBody").innerHTML =
+    `<ul class="true-list">${list}</ul>` +
+    `<div><div class="label">Muzzle velocity that fits</div><div class="true-mv">${mv}<small>fps</small></div>` +
+    `<div class="hint">The preset says ${p.mv} fps (${diff > 0 ? "+" : ""}${diff}).` +
+    (spread != null ? ` Holds are rounded to 0.1, so this is good to about ±${spread} fps; a longer distance narrows it.` : "") + `</div></div>`;
+  if (Math.abs(diff) >= 1) {
+    trueResult = { name: p.name, mv };
+    $("trueSave").hidden = false;
+    $("trueSave").disabled = !connected();
+    $("trueSave").textContent = connected() ? `Set ${p.name} to ${mv} fps on the rangefinder` : "Connect to update the rangefinder";
+  }
+}
+
+$("trueSave").addEventListener("click", async () => {
+  if (!trueResult) return;
+  const list = state.setup && state.setup.presets;
+  const i = list ? list.findIndex(r => r[0] === trueResult.name) : -1;
+  if (i < 0) { flash("trueMsg", `"${trueResult.name}" isn't on the rangefinder.`, true); return; }
+  try {
+    // Only the velocity is sent: the device keeps the preset's other fields.
+    await sendJson("config", { preset: { i, mv: trueResult.mv } });
+    if (demo) state.setup.presets[i][3] = trueResult.mv; else await refreshSetup();
+    flash("trueMsg", `Saved: ${trueResult.name} is now ${trueResult.mv} fps on the rangefinder.`);
+    render();
+  } catch (e) { flash("trueMsg", "Not saved: " + e.message, true); }
 });
 
 // ================= Weather =================
@@ -1130,7 +1271,7 @@ $("demoBtn").addEventListener("click", () => {
 // sw.js keeps a copy of this page on the phone (see the notes in that file).
 // Change APP_VERSION with every upload, so the Device tab shows which copy
 // the phone is running.
-const APP_VERSION = "1.6 (2026-11-30)";
+const APP_VERSION = "1.7 (2026-11-30)";
 $("appVersion").textContent = APP_VERSION;
 
 function setOffline(text) { $("offline").textContent = text; }

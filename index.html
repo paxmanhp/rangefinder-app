@@ -1,0 +1,1033 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1412">
+<title>Rangefinder</title>
+<!--
+  Rangefinder phone app (milestone 10). One file, no build step.
+
+  How it works: the iPhone app "Bluefy" is a web browser that can talk
+  Bluetooth (Safari can't). Open this page in Bluefy, tap Connect, pick
+  "Rangefinder", and type the 6-digit code from the device's screen the first
+  time. After that the page:
+    - shows every shot the moment it happens (distance, holds, incline, cant)
+    - shows a dope chart (holds for a list of distances) for the preset in use
+    - sends weather and wind (typed in, or fetched for where you are)
+    - edits the presets and picks the active one
+    - sets MIL/MOA and yards/metres
+  The message formats are in docs/ble-protocol.md.
+
+  SAFETY: this page cannot fire the laser. Only the FIRE button on the device
+  does, and the firmware refuses a RANGE command from the phone.
+
+  Without Bluetooth (a normal browser), "Show demo" fills the page with
+  made-up numbers so you can see the layout. They are marked DEMO.
+-->
+<style>
+:root {
+  --bg: #f1f3f0; --surface: #ffffff; --raised: #e7ebe6; --ink: #121a16; --muted: #5f6d66;
+  --line: #d4dbd5; --accent: #a85f00; --accent-ink: #ffffff; --ok: #1d8a4c; --bad: #c0392b;
+  --num: ui-rounded, "SF Pro Rounded", -apple-system, system-ui, sans-serif;
+  --text: -apple-system, system-ui, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1412; --surface: #171e1b; --raised: #202925; --ink: #e9f0eb; --muted: #8e9e96;
+    --line: #2b3531; --accent: #f3a53a; --accent-ink: #1b1204; --ok: #58cf8b; --bad: #ff7b6b;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1412; --surface: #171e1b; --raised: #202925; --ink: #e9f0eb; --muted: #8e9e96;
+  --line: #2b3531; --accent: #f3a53a; --accent-ink: #1b1204; --ok: #58cf8b; --bad: #ff7b6b;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--text); font-size: 16px; }
+body { padding: env(safe-area-inset-top, 0) 16px calc(env(safe-area-inset-bottom, 0) + 88px); -webkit-text-size-adjust: 100%; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 14px 10px; }
+h1 { font-size: 20px; margin: 0; letter-spacing: .01em; }
+.pill { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 999px;
+        background: var(--raised); font-size: 13px; color: var(--muted); white-space: nowrap; }
+.pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.pill.on i { background: var(--ok); }
+.pill.busy i { background: var(--accent); }
+
+.banner { background: var(--raised); border-radius: 12px; padding: 12px 14px; font-size: 14px; color: var(--muted); display: grid; gap: 10px; margin-bottom: 12px; }
+.banner b { color: var(--ink); }
+.big-btn { width: 100%; padding: 15px; border: 0; border-radius: 12px; background: var(--accent); color: var(--accent-ink); font-weight: 650; font-size: 17px; }
+.btn { padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-weight: 560; }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn:disabled, .big-btn:disabled { opacity: .45; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; }
+.row > * { flex: 1 1 0; }
+
+nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr);
+      background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom, 0); z-index: 5; }
+nav button { border: 0; background: none; padding: 12px 4px 13px; font-size: 13px; color: var(--muted); font-weight: 560; }
+nav button[aria-selected="true"] { color: var(--accent); }
+nav button svg { display: block; margin: 0 auto 3px; width: 22px; height: 22px; }
+
+section[hidden] { display: none !important; }
+section { display: grid; gap: 14px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: grid; gap: 12px; }
+.label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
+.demo-tag { font-size: 11px; font-weight: 700; letter-spacing: .1em; color: var(--accent-ink); background: var(--accent); border-radius: 5px; padding: 2px 6px; }
+
+/* ---- Shot ---- */
+.dist { display: flex; align-items: baseline; gap: 8px; }
+.dist .n { font-family: var(--num); font-size: 76px; font-weight: 700; line-height: .95; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.dist .u { font-size: 22px; color: var(--muted); font-weight: 600; }
+.holds { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.hold { background: var(--raised); border-radius: 12px; padding: 12px 14px; }
+.hold .v { font-family: var(--num); font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.05; }
+.hold .v small { font-size: 18px; color: var(--muted); margin-right: 4px; font-weight: 700; }
+.hold .alt { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.facts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 14px; margin: 0; }
+.facts div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 6px; font-size: 15px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 560; }
+.err { color: var(--bad); font-weight: 600; }
+.stamp { font-size: 13px; color: var(--muted); }
+
+/* ---- dope chart ---- */
+.dope-head .name { font-size: 20px; font-weight: 700; }
+.dope-head .spec { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dope-wrap { margin: 0 -16px; }
+table.dope { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 15px; }
+table.dope th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 650;
+                text-align: right; padding: 0 8px 6px; border-bottom: 1px solid var(--line); line-height: 1.25; }
+table.dope td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.dope th:first-child, table.dope td:first-child { text-align: left; padding-left: 16px; }
+table.dope th:last-child, table.dope td:last-child { padding-right: 16px; }
+table.dope td.r { font-weight: 700; }
+table.dope td.e { font-family: var(--num); font-weight: 700; font-size: 17px; color: var(--accent); }
+table.dope td small { color: var(--muted); font-weight: 650; font-size: 12px; margin-right: 2px; }
+table.dope tr.zero td { background: var(--raised); }
+table.dope tr.sub td { color: var(--muted); }
+table.dope tr.sub td.e { color: var(--muted); }
+.range-fields { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+
+/* ---- forms ---- */
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.field { display: grid; gap: 5px; }
+.field span { font-size: 13px; color: var(--muted); }
+.field input, .field select { width: 100%; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg);
+                              font-variant-numeric: tabular-nums; font-size: 17px; min-width: 0; }
+.field.wide { grid-column: 1 / -1; }
+.hint { font-size: 13px; color: var(--muted); margin: 0; }
+.msg { font-size: 14px; min-height: 1.2em; margin: 0; }
+.msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
+
+.clock { position: relative; width: min(300px, 100%); aspect-ratio: 1; margin: 4px auto; }
+.clock svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.clock button { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%;
+                border: 1px solid var(--line); background: var(--surface); font-weight: 650; font-variant-numeric: tabular-nums; }
+.clock button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.clock-read { text-align: center; font-size: 15px; }
+
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--raised); border-radius: 10px; padding: 3px; }
+.seg button { border: 0; background: none; padding: 9px; border-radius: 8px; font-weight: 600; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+
+/* ---- presets ---- */
+.preset { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.preset:last-child { border-bottom: 0; }
+.preset .name { font-weight: 650; font-size: 17px; display: flex; gap: 8px; align-items: center; }
+.preset .spec { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; grid-column: 1; }
+.preset .acts { grid-row: 1 / 3; grid-column: 2; display: flex; gap: 6px; }
+.preset .acts .btn { padding: 8px 11px; font-size: 14px; }
+.active-tag { font-size: 11px; font-weight: 700; color: var(--ok); border: 1px solid var(--ok); border-radius: 5px; padding: 1px 5px; letter-spacing: .06em; }
+dialog { border: 0; border-radius: 18px; padding: 18px; width: min(420px, calc(100% - 24px)); background: var(--surface); color: var(--ink); }
+dialog::backdrop { background: rgba(0,0,0,.5); }
+dialog h2 { margin: 0 0 12px; font-size: 19px; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; font-size: 15px; margin: 0; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Rangefinder</h1>
+  <span class="pill" id="pill"><i></i><span id="pillText">Not connected</span></span>
+</header>
+
+<div class="banner" id="connectBox">
+  <div id="connectText"><b>Connect to the rangefinder.</b> The first time, the device shows a 6-digit code: type it into the box the iPhone pops up.</div>
+  <button class="big-btn" id="connectBtn">Connect</button>
+  <button class="btn" id="demoBtn" hidden>Show demo</button>
+</div>
+
+<!-- ================= Shot ================= -->
+<section id="tab-shot">
+  <div class="card" id="shotCard">
+    <div class="row" style="align-items:center"><span class="label">Last shot</span><span id="shotDemo" hidden style="flex:0"><span class="demo-tag">DEMO</span></span></div>
+    <div class="dist"><span class="n" id="dist">---</span><span class="u" id="distUnit">yd</span></div>
+    <div class="holds">
+      <div class="hold"><div class="label">Elevation</div><div class="v" id="elev">--</div><div class="alt" id="elevAlt">&nbsp;</div></div>
+      <div class="hold"><div class="label">Wind</div><div class="v" id="wind">--</div><div class="alt" id="windAlt">&nbsp;</div></div>
+    </div>
+    <dl class="facts">
+      <div><dt>Incline</dt><dd id="inc">--</dd></div>
+      <div><dt>Cant</dt><dd id="cant">--</dd></div>
+      <div><dt>Flight</dt><dd id="tof">--</dd></div>
+      <div><dt>Arrives</dt><dd id="fps">--</dd></div>
+    </dl>
+    <div class="stamp" id="shotInfo">Press FIRE on the rangefinder. Shots appear here.</div>
+  </div>
+</section>
+
+<!-- ================= Dope chart ================= -->
+<!-- The holds for a list of distances, for the preset IN USE on the device and
+     the weather and wind it has. Worked out on the phone with a copy of the
+     device's own solver (see "Dope chart" in the script). -->
+<section id="tab-dope" hidden>
+  <div class="card">
+    <div class="dope-head">
+      <div class="row" style="align-items:center"><span class="label">Dope chart</span><span id="dopeDemo" hidden style="flex:0"><span class="demo-tag">DEMO</span></span></div>
+      <div class="name" id="dopeName">No preset yet</div>
+      <div class="spec" id="dopeSpec">Connect once to load the preset in use.</div>
+      <div class="spec" id="dopeAir"></div>
+    </div>
+    <div class="dope-wrap"><table class="dope" id="dopeTable"></table></div>
+    <p class="hint" id="dopeNote"></p>
+  </div>
+  <div class="card">
+    <span class="label">Distances</span>
+    <div class="range-fields">
+      <label class="field"><span id="dFromLbl">From</span><input id="dFrom" type="number" inputmode="numeric" min="25" max="2000" step="25"></label>
+      <label class="field"><span id="dToLbl">To</span><input id="dTo" type="number" inputmode="numeric" min="50" max="2000" step="25"></label>
+      <label class="field"><span id="dStepLbl">Every</span><input id="dStep" type="number" inputmode="numeric" min="5" max="500" step="5"></label>
+    </div>
+    <p class="hint">Flat ground (no incline). On the device, the incline at the moment of the shot is added in.</p>
+  </div>
+</section>
+
+<!-- ================= Weather ================= -->
+<section id="tab-weather" hidden>
+  <div class="card">
+    <span class="label">Wind</span>
+    <div class="fields">
+      <label class="field"><span>Speed (mph)</span><input id="ws" type="number" inputmode="decimal" min="0" max="60" step="1"></label>
+      <label class="field"><span>From (o'clock)</span><input id="wdShow" type="text" readonly tabindex="-1"></label>
+    </div>
+    <p class="hint">Tap where the wind comes <b>from</b>. 12 = from the target, 3 = from your right.</p>
+    <div class="clock" id="clock">
+      <svg viewBox="0 0 300 300" aria-hidden="true">
+        <circle cx="150" cy="150" r="120" fill="none" stroke="var(--line)" stroke-width="2"/>
+        <g id="arrow"></g>
+      </svg>
+    </div>
+    <div class="clock-read" id="clockRead">No wind direction set</div>
+  </div>
+
+  <div class="card">
+    <span class="label">Air</span>
+    <div class="fields">
+      <label class="field"><span>Temperature (°F)</span><input id="t" type="number" inputmode="decimal" step="1"></label>
+      <label class="field"><span>Humidity (%)</span><input id="rh" type="number" inputmode="decimal" min="0" max="100" step="1"></label>
+      <label class="field"><span>Station pressure (inHg)</span><input id="p" type="number" inputmode="decimal" min="15" max="32.5" step="0.01"></label>
+      <label class="field"><span>…or elevation (ft)</span><input id="elevFt" type="number" inputmode="decimal" step="100"></label>
+    </div>
+    <p class="hint">Station pressure is what a barometer reads where you are (not the sea-level number on the news). Typing an elevation fills in the standard pressure for it.</p>
+  </div>
+
+  <div class="card">
+    <span class="label">Local weather</span>
+    <label class="field"><span>Shooting toward (compass), to turn the forecast wind into a clock direction</span>
+      <select id="bearing">
+        <option value="">Don't know: I'll set the clock myself</option>
+        <option value="0">N</option><option value="45">NE</option><option value="90">E</option><option value="135">SE</option>
+        <option value="180">S</option><option value="225">SW</option><option value="270">W</option><option value="315">NW</option>
+      </select>
+    </label>
+    <button class="btn" id="fetchWx">Fill from local weather</button>
+    <p class="hint">Uses this phone's location to ask open-meteo.com for the current temperature, humidity, pressure and wind. Only the location is sent.</p>
+    <p class="msg" id="fetchMsg"></p>
+  </div>
+
+  <button class="big-btn" id="sendWx">Send to rangefinder</button>
+  <p class="msg" id="wxMsg"></p>
+  <p class="hint" id="wxOnDevice"></p>
+</section>
+
+<!-- ================= Presets ================= -->
+<section id="tab-presets" hidden>
+  <div class="card">
+    <span class="label">Presets on the device</span>
+    <div id="presetList"><p class="hint">Connect to see the presets.</p></div>
+    <button class="btn" id="addPreset" disabled>Add preset</button>
+    <p class="msg" id="presetMsg"></p>
+  </div>
+  <p class="hint">Up to 6 presets. Names up to 11 characters, which is what fits on the device's screen.</p>
+</section>
+
+<!-- ================= Device ================= -->
+<section id="tab-device" hidden>
+  <div class="card">
+    <span class="label">Holds</span>
+    <div class="seg" id="holdSeg"><button data-v="MIL" aria-pressed="false">MIL</button><button data-v="MOA" aria-pressed="false">MOA</button></div>
+    <span class="label">Distance</span>
+    <div class="seg" id="unitSeg"><button data-v="yd" aria-pressed="false">Yards</button><button data-v="m" aria-pressed="false">Metres</button></div>
+    <p class="msg" id="devMsg"></p>
+  </div>
+  <div class="card">
+    <span class="label">Rangefinder</span>
+    <dl class="kv">
+      <dt>Battery</dt><dd id="dBatt">--</dd>
+      <dt>Laser</dt><dd id="dLaser">--</dd>
+      <dt>Preset</dt><dd id="dPreset">--</dd>
+      <dt>Weather from</dt><dd id="dWx">--</dd>
+      <dt>Firmware</dt><dd id="dFw">--</dd>
+      <dt>Last reply</dt><dd id="dReply">--</dd>
+    </dl>
+    <button class="btn" id="disconnectBtn" disabled>Disconnect</button>
+  </div>
+  <div class="card">
+    <span class="label">This app</span>
+    <dl class="kv">
+      <dt>Version</dt><dd id="appVersion"></dd>
+      <dt>Works offline</dt><dd id="offline">Checking…</dd>
+    </dl>
+    <p class="hint">"Yes" means this page is saved on the phone and opens with no signal. Test it: airplane mode on (Bluetooth can stay on), close Bluefy fully, open it again and load the page.</p>
+  </div>
+  <p class="hint">To unpair, use the device's menu: Forget phones. Then also forget "Rangefinder" in the iPhone's Bluetooth settings.</p>
+</section>
+
+<dialog id="presetDlg">
+  <form method="dialog" id="presetForm">
+    <h2 id="dlgTitle">Edit preset</h2>
+    <div class="fields">
+      <label class="field wide"><span>Name (up to 11 characters)</span><input id="fName" maxlength="11" required></label>
+      <label class="field"><span>BC</span><input id="fBc" type="number" inputmode="decimal" min="0.05" max="1.5" step="0.001" required></label>
+      <label class="field"><span>Drag model</span><select id="fDrag"><option>G1</option><option>G7</option></select></label>
+      <label class="field"><span>Muzzle velocity (fps)</span><input id="fMv" type="number" inputmode="numeric" min="500" max="5000" step="1" required></label>
+      <label class="field"><span>Sight height (in)</span><input id="fSh" type="number" inputmode="decimal" min="0" max="5" step="0.001" required></label>
+      <label class="field"><span>Zero (yd)</span><input id="fZero" type="number" inputmode="numeric" min="10" max="1000" step="1" required></label>
+      <span class="label field wide" style="margin-top:8px">Spin drift (optional)</span>
+      <label class="field"><span>Twist, 1 turn in (in)</span><input id="fTw" type="number" inputmode="decimal" min="0" max="20" step="0.1" placeholder="0 = off"></label>
+      <label class="field"><span>Bullet weight (gr)</span><input id="fWt" type="number" inputmode="numeric" min="10" max="800" step="1"></label>
+      <label class="field"><span>Bullet length (in)</span><input id="fLen" type="number" inputmode="decimal" min="0.2" max="3" step="0.001"></label>
+      <label class="field"><span>Bullet diameter (in)</span><input id="fDia" type="number" inputmode="decimal" min="0.17" max="0.51" step="0.001"></label>
+    </div>
+    <p class="hint" style="margin-top:10px"><b>BC + drag:</b> from the bullet maker's website. Use G7 if they list it (better for long boat-tail bullets). <b>Velocity:</b> a chronograph reading is best. Box numbers come from long test barrels and often run 50–150 fps fast. <b>Sight height:</b> centre of the barrel to centre of the scope, about 2.6" on most ARs. <b>Spin drift:</b> twist 7 for a 1:7 barrel (0 turns it off); the bullet's length is tip to base, measured with calipers.</p>
+    <p class="msg" id="dlgMsg"></p>
+    <div class="row" style="margin-top:12px">
+      <button class="btn" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn" id="dlgDelete" type="button">Delete</button>
+      <button class="btn primary" id="dlgSave" value="save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<nav id="tabs" role="tablist">
+  <button role="tab" data-tab="shot" aria-selected="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>Shot</button>
+  <button role="tab" data-tab="dope" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M9 9v11"/></svg>Dope</button>
+  <button role="tab" data-tab="weather" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h8"/></svg>Weather</button>
+  <button role="tab" data-tab="presets" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Presets</button>
+  <button role="tab" data-tab="device" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6"/></svg>Device</button>
+</nav>
+
+<script>
+"use strict";
+
+// ================= Bluetooth link =================
+// UUIDs from docs/ble-protocol.md. Only the 4th-8th hex digits change.
+const uuid = n => `be29000${n}-7644-42ae-acf0-8cd6a143cfe2`;
+const SERVICE = uuid(0);
+const CH = { config: uuid(1), environment: uuid(2), command: uuid(3), result: uuid(4), status: uuid(5), setup: uuid(6) };
+
+const enc = new TextEncoder(), dec = new TextDecoder();
+let device = null, chars = {};
+let demo = false;
+
+// Everything we know about the rangefinder, from its messages.
+const state = { status: null, result: null, resultAt: null, setup: null };
+
+// Writes go one at a time. Each one waits for the device's answer, which
+// arrives as a "status" message whose "reply" says "ok: ..." or "error: ...".
+let replyWaiter = null;
+let writeChain = Promise.resolve();
+
+function waitForReply(ms = 4000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { replyWaiter = null; reject(new Error("no answer from the rangefinder")); }, ms);
+    replyWaiter = reply => { clearTimeout(timer); replyWaiter = null; resolve(reply); };
+  });
+}
+
+function send(channel, text) {
+  const job = writeChain.then(async () => {
+    if (demo) return "ok: demo (nothing sent)";
+    if (!chars[channel]) throw new Error("not connected");
+    const answer = waitForReply();
+    const c = chars[channel], data = enc.encode(text);
+    await (c.writeValueWithResponse ? c.writeValueWithResponse(data) : c.writeValue(data));
+    const reply = await answer;
+    if (reply.startsWith("error")) throw new Error(reply.replace(/^error:\s*/, ""));
+    return reply;
+  });
+  writeChain = job.catch(() => {});   // one failed write doesn't block the next
+  return job;
+}
+const sendJson = (channel, obj) => send(channel, JSON.stringify(Object.assign({ v: 1 }, obj)));
+
+async function readJson(channel) {
+  const v = await chars[channel].readValue();
+  return JSON.parse(dec.decode(v));
+}
+
+function onStatus(ev) {
+  const s = JSON.parse(dec.decode(ev.target.value));
+  state.status = s;
+  rememberLink();
+  if (s.reply && replyWaiter) replyWaiter(s.reply);
+  render();
+}
+function onResult(ev) {
+  state.result = JSON.parse(dec.decode(ev.target.value));
+  state.resultAt = new Date();
+  render();
+}
+
+// The first read of a protected characteristic makes iOS ask for the pairing
+// code. While the person types it, reads fail, so keep trying for up to a minute.
+async function readUntilPaired(channel) {
+  const until = Date.now() + 60000;
+  for (;;) {
+    try { return await readJson(channel); }
+    catch (e) {
+      if (Date.now() > until) throw e;
+      setPill("busy", "Type the code from the device");
+      await new Promise(r => setTimeout(r, 1500));
+    }
+  }
+}
+
+async function connect() {
+  if (!navigator.bluetooth) { showNoBluetooth(); return; }
+  try {
+    if (!device) {
+      device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+      device.addEventListener("gattserverdisconnected", onDisconnected);
+    }
+    setPill("busy", "Connecting…");
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    for (const [name, id] of Object.entries(CH)) {
+      try { chars[name] = await service.getCharacteristic(id); } catch (e) { /* "setup" is missing on firmware before 0.9.5 */ }
+    }
+    state.status = await readUntilPaired("status");
+    state.result = await readJson("result");
+    if (state.result && state.result.ok) state.resultAt = null;   // an older shot, from before we connected
+    await chars.status.startNotifications();
+    chars.status.addEventListener("characteristicvaluechanged", onStatus);
+    await chars.result.startNotifications();
+    chars.result.addEventListener("characteristicvaluechanged", onResult);
+    await refreshSetup();
+    render();
+  } catch (e) {
+    if (e && e.name === "NotFoundError") { setPill("", "Not connected"); return; }   // closed the picker
+    setPill("", "Not connected");
+    flash("connectText", "Couldn't connect: " + (e.message || e) + ". Is the rangefinder on and nearby?", true);
+  }
+}
+
+async function refreshSetup() {
+  if (chars.setup) { try { state.setup = await readJson("setup"); rememberLink(); } catch (e) {} }
+}
+
+function onDisconnected() {
+  chars = {};
+  render();
+}
+
+// ================= Screen =================
+const $ = id => document.getElementById(id);
+const fmt = (x, d = 1) => (x == null || isNaN(x)) ? "--" : Number(x).toFixed(d);
+
+function setPill(kind, text) {
+  $("pill").className = "pill " + kind;
+  $("pillText").textContent = text;
+}
+function flash(id, text, bad) {
+  const el = $(id);
+  el.textContent = text;
+  el.className = el.classList.contains("msg") ? "msg " + (bad ? "bad" : "ok") : el.className;
+}
+function connected() { return demo || !!chars.status; }
+
+function render() {
+  const s = state.status, r = state.result;
+  // connection
+  if (demo) setPill("on", "Demo");
+  else if (connected()) setPill("on", s && s.batt >= 0 ? `Connected · ${s.batt}%` : "Connected · USB");
+  else if (device) setPill("", "Disconnected");
+  $("connectBox").hidden = connected();
+  $("connectBtn").textContent = device ? "Reconnect" : "Connect";
+  $("addPreset").disabled = !connected() || !state.setup || state.setup.presets.length >= 6;
+  $("disconnectBtn").disabled = !connected() || demo;
+  $("shotDemo").hidden = !demo;
+
+  // shot
+  const unit = s ? s.unit : "yd", hold = s ? s.hold : "MIL";
+  $("distUnit").textContent = unit;
+  if (r && r.ok) {
+    $("dist").textContent = fmt(unit === "m" ? r.m : r.yd, 0);
+    const other = hold === "MOA" ? "mil" : "moa", main = hold.toLowerCase();
+    const e = r["elev_" + main], w = r["wind_" + main];
+    $("elev").innerHTML = e == null ? "--" : `<small>${e >= 0 ? "U" : "D"}</small>${fmt(Math.abs(e))}`;
+    $("wind").innerHTML = w == null ? "--" : `<small>${w >= 0 ? "R" : "L"}</small>${fmt(Math.abs(w))}`;
+    $("elevAlt").textContent = e == null ? "" : `${hold} · ${fmt(Math.abs(r["elev_" + other]))} ${other.toUpperCase()}`;
+    $("windAlt").textContent = w == null ? "" : `${hold} · ${fmt(Math.abs(r["wind_" + other]))} ${other.toUpperCase()}`;
+    $("inc").textContent = r.inc == null ? "--" : `${r.inc > 0 ? "+" : ""}${fmt(r.inc)}°`;
+    $("cant").textContent = r.cant == null ? "--" : `${fmt(Math.abs(r.cant))}° ${r.cant >= 0 ? "R" : "L"}`;
+    $("tof").textContent = r.tof == null ? "--" : `${fmt(r.tof, 2)} s`;
+    $("fps").textContent = r.fps == null ? "--" : `${Math.round(r.fps)} fps`;
+    $("shotInfo").textContent = `${r.preset || ""}` + (state.resultAt ? ` · ${state.resultAt.toLocaleTimeString()}` : " · from before you connected");
+  } else {
+    $("dist").textContent = "---";
+    for (const id of ["elev", "wind", "inc", "cant", "tof", "fps"]) $(id).textContent = "--";
+    $("elevAlt").innerHTML = $("windAlt").innerHTML = "&nbsp;";
+    $("shotInfo").innerHTML = r && r.err && r.err !== "no shot yet"
+      ? `<span class="err">No reading.</span> ${escapeHtml(r.err)}`
+      : "Press FIRE on the rangefinder. Shots appear here.";
+  }
+
+  // device
+  for (const b of $("holdSeg").children) b.setAttribute("aria-pressed", String(!!s && b.dataset.v === s.hold));
+  for (const b of $("unitSeg").children) b.setAttribute("aria-pressed", String(!!s && b.dataset.v === s.unit));
+  $("dBatt").textContent = !s ? "--" : s.batt < 0 ? "USB power" : `${s.batt}% · ${fmt(s.volts, 2)} V`;
+  $("dLaser").textContent = s ? s.laser : "--";
+  $("dPreset").textContent = s ? `${s.preset + 1}. ${s.name}` : "--";
+  $("dWx").textContent = s ? { phone: "this phone", device: "the device menu", standard: "standard air (none set)" }[s.wx] || s.wx : "--";
+  $("dFw").textContent = s ? s.fw : "--";
+  $("dReply").textContent = s && s.reply ? s.reply : "--";
+
+  renderPresets();
+  renderWxOnDevice();
+  renderDope();
+}
+
+function escapeHtml(t) { return String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
+
+// ================= Tabs =================
+$("tabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-tab]");
+  if (!b) return;
+  for (const t of $("tabs").children) t.setAttribute("aria-selected", String(t === b));
+  for (const name of ["shot", "dope", "weather", "presets", "device"]) $("tab-" + name).hidden = name !== b.dataset.tab;
+  // The weather can be changed on the device's own menu, so fetch it fresh for the chart.
+  if (b.dataset.tab === "dope" && connected() && !demo) refreshSetup().then(render);
+  try { localStorage.setItem("rf-tab", b.dataset.tab); } catch (e) {}
+});
+
+// ================= Ballistics (copy of src/ballistics.cpp) =================
+// The SAME maths as the device, line for line, so the chart matches what the
+// device would show on flat ground. If src/ballistics.cpp changes, change
+// this too (tools/dope-check.js compares the two).
+// SOLVER START
+const Ballistics = (() => {
+  const GRAVITY = 9.80665, M_PER_YARD = 0.9144, M_PER_INCH = 0.0254, MPS_PER_FPS = 0.3048,
+        MPS_PER_MPH = 0.44704, PA_PER_INHG = 3386.389, BC_TO_SI = 703.0696, MAX_FLIGHT_S = 6;
+  const rad = d => d * Math.PI / 180;
+  // Standard drag curves: [Mach, drag coefficient] (same tables as the device).
+  const G1 = [[0,.2629],[.05,.2558],[.1,.2487],[.15,.2413],[.2,.2344],[.25,.2278],[.3,.2214],[.35,.2155],[.4,.2104],[.45,.2061],
+    [.5,.2032],[.55,.202],[.6,.2034],[.7,.2165],[.725,.223],[.75,.2313],[.775,.2417],[.8,.2546],[.825,.2706],[.85,.2901],
+    [.875,.3136],[.9,.3415],[.925,.3734],[.95,.4084],[.975,.4448],[1,.4805],[1.025,.5136],[1.05,.5427],[1.075,.5677],[1.1,.5883],
+    [1.125,.6053],[1.15,.6191],[1.2,.6393],[1.25,.6518],[1.3,.6589],[1.35,.6621],[1.4,.6625],[1.45,.6607],[1.5,.6573],[1.55,.6528],
+    [1.6,.6474],[1.65,.6413],[1.7,.6347],[1.75,.628],[1.8,.621],[1.85,.6141],[1.9,.6072],[1.95,.6003],[2,.5934],[2.05,.5867],
+    [2.1,.5804],[2.15,.5743],[2.2,.5685],[2.25,.563],[2.3,.5577],[2.35,.5527],[2.4,.5481],[2.45,.5438],[2.5,.5397],[2.6,.5325],
+    [2.7,.5264],[2.8,.5211],[2.9,.5168],[3,.5133],[3.1,.5105],[3.2,.5084],[3.3,.5067],[3.4,.5054],[3.5,.504],[3.6,.503],
+    [3.7,.5022],[3.8,.5016],[3.9,.501],[4,.5006],[4.2,.4998],[4.4,.4995],[4.6,.4992],[4.8,.499],[5,.4988]];
+  const G7 = [[0,.1198],[.05,.1197],[.1,.1196],[.15,.1194],[.2,.1193],[.25,.1194],[.3,.1194],[.35,.1194],[.4,.1193],[.45,.1193],
+    [.5,.1194],[.55,.1193],[.6,.1194],[.65,.1197],[.7,.1202],[.725,.1207],[.75,.1215],[.775,.1226],[.8,.1242],[.825,.1266],
+    [.85,.1306],[.875,.1368],[.9,.1464],[.925,.166],[.95,.2054],[.975,.2993],[1,.3803],[1.025,.4015],[1.05,.4043],[1.075,.4034],
+    [1.1,.4014],[1.125,.3987],[1.15,.3955],[1.2,.3884],[1.25,.381],[1.3,.3732],[1.35,.3657],[1.4,.358],[1.5,.344],[1.55,.3376],
+    [1.6,.3315],[1.65,.326],[1.7,.3209],[1.75,.316],[1.8,.3117],[1.85,.3078],[1.9,.3042],[1.95,.301],[2,.298],[2.05,.2951],
+    [2.1,.2922],[2.15,.2892],[2.2,.2864],[2.25,.2835],[2.3,.2807],[2.35,.2779],[2.4,.2752],[2.45,.2725],[2.5,.2697],[2.55,.267],
+    [2.6,.2643],[2.65,.2615],[2.7,.2588],[2.75,.2561],[2.8,.2533],[2.85,.2506],[2.9,.2479],[2.95,.2451],[3,.2424],[3.1,.2368],
+    [3.2,.2313],[3.3,.2258],[3.4,.2205],[3.5,.2154],[3.6,.2106],[3.7,.206],[3.8,.2017],[3.9,.1975],[4,.1935],[4.2,.1861],
+    [4.4,.1793],[4.6,.173],[4.8,.1672],[5,.1618]];
+
+  // Drag coefficient at this Mach: a straight line between the two nearest rows.
+  function cdAt(table, mach) {
+    const n = table.length;
+    if (mach <= table[0][0]) return table[0][1];
+    if (mach >= table[n - 1][0]) return table[n - 1][1];
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (table[mid][0] <= mach) lo = mid; else hi = mid; }
+    const f = (mach - table[lo][0]) / (table[hi][0] - table[lo][0]);
+    return table[lo][1] + f * (table[hi][1] - table[lo][1]);
+  }
+
+  // Air density (dry air + water vapour) and the speed of sound.
+  function air(c) {
+    const tK = (c.t - 32) * 5 / 9 + 273.15, tC = tK - 273.15, p = c.p * PA_PER_INHG;
+    const vapour = 610.78 * Math.pow(10, 7.5 * tC / (tC + 237.3)) * (c.rh / 100);
+    return { density: (p - vapour) / (287.058 * tK) + vapour / (461.495 * tK), sound: 20.0468 * Math.sqrt(tK) };
+  }
+
+  // Fly the bullet to rangeM along the line of sight (RK4, 5 ms steps).
+  // p = {bc, drag, mv, sh}, c = {p, t, rh, ws, wd}. Returns null if it never gets there.
+  function fly(p, boreAngle, c, rangeM, inclineRad, dt) {
+    const table = p.drag === "G7" ? G7 : G1;
+    const dragFactor = Math.PI / (8 * p.bc * BC_TO_SI), a = air(c);
+    const gu = -GRAVITY * Math.sin(inclineRad), gw = -GRAVITY * Math.cos(inclineRad);
+    const windSpeed = c.ws * MPS_PER_MPH, from = rad(c.wd);
+    const downrange = -windSpeed * Math.cos(from);
+    const wz = -windSpeed * Math.sin(from), wu = downrange * Math.cos(inclineRad), ww = -downrange * Math.sin(inclineRad);
+    const rates = s => {
+      const ru = s[3] - wu, rw = s[4] - ww, rz = s[5] - wz;
+      const speed = Math.sqrt(ru * ru + rw * rw + rz * rz);
+      const k = dragFactor * a.density * cdAt(table, speed / a.sound) * speed;
+      return [s[3], s[4], s[5], -k * ru + gu, -k * rw + gw, -k * rz];
+    };
+    const add = (s, d, h) => s.map((x, i) => x + d[i] * h);
+    const v0 = p.mv * MPS_PER_FPS;
+    let s = [0, -p.sh * M_PER_INCH, 0, v0 * Math.cos(boreAngle), v0 * Math.sin(boreAngle), 0], t = 0;
+    while (t < MAX_FLIGHT_S) {
+      const prev = s;
+      const k1 = rates(s), k2 = rates(add(s, k1, dt / 2)), k3 = rates(add(s, k2, dt / 2)), k4 = rates(add(s, k3, dt));
+      s = s.map((x, i) => x + (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]) * dt / 6);
+      t += dt;
+      if (s[0] >= rangeM) {
+        const f = (rangeM - prev[0]) / (s[0] - prev[0]), at = i => prev[i] + f * (s[i] - prev[i]);
+        return { w: at(1), z: at(2), t: t - dt + f * dt, v: Math.hypot(at(3), at(4)), sound: a.sound };
+      }
+      if (s[3] <= 0) return null;
+    }
+    return null;
+  }
+
+  // The bore angle that makes the bullet cross the crosshair at the zero (standard air).
+  function zeroAngle(p) {
+    const std = { p: 29.92, t: 59, rh: 0, ws: 0, wd: 0 }, rangeM = p.zero * M_PER_YARD;
+    let angle = p.sh * M_PER_INCH / rangeM;
+    for (let i = 0; i < 10; i++) {
+      const r = fly(p, angle, std, rangeM, 0, 0.0025);
+      if (!r) return angle;
+      angle -= r.w / rangeM;
+      if (Math.abs(r.w) < 1e-5) break;
+    }
+    return angle;
+  }
+
+  // Miller gyroscopic stability (0 = no spin-drift data).
+  function stability(p, c) {
+    if (!p.tw || !(p.wt > 0) || !(p.len > 0) || !(p.dia > 0)) return 0;
+    const twistCal = Math.abs(p.tw) / p.dia, lengthCal = p.len / p.dia;
+    let sg = 30 * p.wt / (twistCal * twistCal * p.dia ** 3 * lengthCal * (1 + lengthCal * lengthCal));
+    sg *= Math.pow(p.mv / 2800, 1 / 3);
+    sg *= ((c.t + 460) / (59 + 460)) * (29.92 / c.p);
+    return sg;
+  }
+
+  // One shot: holds in mil (+ = up / right), like ballisticsSolve().
+  function solve(p, zero, c, rangeYd, inclineDeg = 0) {
+    const rangeM = rangeYd * M_PER_YARD;
+    const r = rangeM > 0 && fly(p, zero, c, rangeM, rad(inclineDeg), 0.005);
+    if (!r) return null;
+    const sg = stability(p, c);
+    let driftM = 0;
+    if (sg > 0) { const inch = 1.25 * (sg + 1.2) * Math.pow(r.t, 1.83); driftM = (p.tw > 0 ? inch : -inch) * M_PER_INCH; }
+    return {
+      elevMil: -Math.atan2(r.w, rangeM) * 1000,
+      windMil: -Math.atan2(r.z + driftM, rangeM) * 1000,
+      spinMil: -Math.atan2(driftM, rangeM) * 1000,
+      dropIn: r.w / M_PER_INCH,
+      tof: r.t, fps: r.v / MPS_PER_FPS, soundFps: r.sound / MPS_PER_FPS,
+    };
+  }
+  return { solve, zeroAngle };
+})();
+// SOLVER END
+
+// ================= Dope chart =================
+// Example: preset "FR 75 BTHP" in use, 64 F at 4000 ft, wind 8 mph from
+// 9 o'clock. The chart lists, every 50 yd, how far to hold up and how far to
+// hold for that wind, the same numbers the device would give on flat ground.
+// The last preset and weather are kept on the phone, so the chart still
+// works when the rangefinder is off or out of reach.
+const MOA_PER_MIL = 3.43775;
+let lastLink = null;   // { setup, preset, hold, unit, at } from the last connection
+try { lastLink = JSON.parse(localStorage.getItem("rf-last") || "null"); } catch (e) {}
+
+function rememberLink() {
+  if (demo || !state.setup || !state.status) return;
+  lastLink = { setup: state.setup, preset: state.status.preset, hold: state.status.hold, unit: state.status.unit, at: Date.now() };
+  try { localStorage.setItem("rf-last", JSON.stringify(lastLink)); } catch (e) {}
+}
+
+// Distances in the device's unit. Defaults: 100 to 800, every 50.
+function dopeRange() {
+  let r = { from: 100, to: 800, step: 50 };
+  try { r = Object.assign(r, JSON.parse(localStorage.getItem("rf-dope") || "{}")); } catch (e) {}
+  return r;
+}
+for (const id of ["dFrom", "dTo", "dStep"]) $(id).addEventListener("change", () => {
+  const r = { from: +$("dFrom").value, to: +$("dTo").value, step: +$("dStep").value };
+  if (!(r.from > 0 && r.to >= r.from && r.step >= 5 && r.to <= 2000)) { const d = dopeRange(); [$("dFrom").value, $("dTo").value, $("dStep").value] = [d.from, d.to, d.step]; return; }
+  try { localStorage.setItem("rf-dope", JSON.stringify(r)); } catch (e) {}
+  renderDope();
+});
+
+const zeroCache = new Map();   // the zero angle only depends on the preset, so work it out once
+
+function renderDope() {
+  const live = connected() && state.setup && state.status;
+  const src = live ? { setup: state.setup, preset: state.status.preset, hold: state.status.hold, unit: state.status.unit } : lastLink;
+  $("dopeDemo").hidden = !demo;
+  const range = dopeRange();
+  if (!["dFrom", "dTo", "dStep"].includes(document.activeElement && document.activeElement.id))
+    [$("dFrom").value, $("dTo").value, $("dStep").value] = [range.from, range.to, range.step];
+  const row = src && src.setup.presets && src.setup.presets[src.preset];
+  if (!row) {
+    $("dopeName").textContent = "No preset yet";
+    $("dopeSpec").textContent = "Connect once to load the preset in use.";
+    $("dopeAir").textContent = $("dopeNote").textContent = "";
+    $("dopeTable").innerHTML = "";
+    return;
+  }
+  const unit = src.unit || "yd", hold = src.hold || "MIL";
+  for (const id of ["dFromLbl", "dToLbl", "dStepLbl"]) $(id).textContent = { dFromLbl: "From", dToLbl: "To", dStepLbl: "Every" }[id] + ` (${unit})`;
+  const p = { name: row[0], bc: row[1], drag: row[2], mv: row[3], sh: row[4], zero: row[5], tw: row[6] || 0, wt: row[7] || 0, len: row[8] || 0, dia: row[9] || 0 };
+  const w = src.setup.wx || { p: 29.92, t: 59, rh: 0, ws: 0, wd: 0 };
+  const c = { p: w.p, t: w.t, rh: w.rh, ws: w.ws, wd: w.wd };
+  const key = JSON.stringify(row);
+  if (!zeroCache.has(key)) zeroCache.set(key, Ballistics.zeroAngle(p));
+  const zero = zeroCache.get(key);
+
+  $("dopeName").textContent = p.name;
+  $("dopeSpec").textContent = `${p.drag} ${(+p.bc).toFixed(3)} · ${p.mv} fps · ${p.zero} yd zero` + (p.tw ? ` · 1:${Math.abs(p.tw)} twist` : "");
+  const hour = (Math.round(w.wd / 30) % 12) || 12;
+  $("dopeAir").textContent = `${w.t} °F · ${w.p} inHg (~${w.elev ?? "?"} ft) · ${w.rh}% · wind ${w.ws} mph from ${hour} o'clock`;
+
+  // Holds in the device's unit: 1 decimal, none from 100 up (like the device's screen).
+  const h = mil => { const v = Math.abs(hold === "MOA" ? mil * MOA_PER_MIL : mil); return v >= 99.95 ? v.toFixed(0) : v.toFixed(1); };
+  // The U/D or L/R letter, left off when the hold rounds to 0.0.
+  const dir = (mil, plus, minus) => h(mil) === "0.0" ? "" : `<small>${mil >= 0 ? plus : minus}</small>`;
+  const yd = d => unit === "m" ? d / 0.9144 : d;
+  const full10 = Object.assign({}, c, { ws: 10, wd: 90 });   // 10 mph straight from the right ("full value")
+  let html = `<thead><tr><th>${unit}</th><th>Elev<br>${hold}</th><th>Wind<br>${w.ws} mph</th><th>10 mph<br>full</th><th>Speed<br>fps</th></tr></thead><tbody>`;
+  let anySub = false, failed = false;
+  const n = Math.min(80, Math.floor((range.to - range.from) / range.step) + 1);   // at most 80 rows
+  for (let i = 0; i < n; i++) {
+    const d = range.from + i * range.step;
+    const s = Ballistics.solve(p, zero, c, yd(d));
+    if (!s) { failed = true; break; }
+    const s10 = Ballistics.solve(p, zero, full10, yd(d));
+    const wind10 = s10.windMil - s10.spinMil;            // the wind part only (spin drift is in the Wind column)
+    const sub = s.fps < s.soundFps; anySub ||= sub;
+    const isZero = Math.abs(yd(d) - p.zero) < 0.5;
+    html += `<tr class="${sub ? "sub" : ""}${isZero ? " zero" : ""}"><td class="r">${d}</td>` +
+      `<td class="e">${dir(s.elevMil, "U", "D")}${h(s.elevMil)}</td>` +
+      `<td>${dir(s.windMil, "R", "L")}${h(s.windMil)}</td>` +
+      `<td>${h(wind10)}</td><td>${Math.round(s.fps)}</td></tr>`;
+  }
+  $("dopeTable").innerHTML = html + "</tbody>";
+
+  const notes = [];
+  notes.push(demo ? "Demo numbers." : live ? "Live from the rangefinder." : `From the last connection, ${new Date(lastLink.at).toLocaleString()}.`);
+  notes.push(`Wind includes spin drift. "10 mph full" = a 10 mph wind straight across: half it for 5 mph, double it for 20.`);
+  if (anySub) notes.push("Grey rows: the bullet has slowed below the speed of sound, so expect more spread.");
+  if (failed) notes.push("The bullet doesn't reach the longer distances.");
+  $("dopeNote").textContent = notes.join(" ");
+}
+
+// ================= Weather =================
+// Wind direction on the shooter's clock, as the device wants it: degrees the
+// wind comes FROM, 0 = from the target, 90 = from the right.
+let windFromDeg = null;
+
+function buildClock() {
+  const box = $("clock");
+  for (let h = 1; h <= 12; h++) {
+    const a = (h % 12) * 30 * Math.PI / 180;         // 12 o'clock = straight up
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = h;
+    b.style.left = (50 + 40 * Math.sin(a)) + "%";
+    b.style.top = (50 - 40 * Math.cos(a)) + "%";
+    b.addEventListener("click", () => { setWindDir((h % 12) * 30); saveForm(); });
+    box.appendChild(b);
+  }
+}
+
+function setWindDir(deg) {
+  windFromDeg = deg == null ? null : ((Math.round(deg) % 360) + 360) % 360;
+  const hour = windFromDeg == null ? null : (Math.round(windFromDeg / 30) % 12) || 12;
+  [...$("clock").querySelectorAll("button")].forEach(b => b.setAttribute("aria-pressed", String(+b.textContent === hour)));
+  $("wdShow").value = hour ? `${hour} o'clock` : "";
+  // The arrow goes right across the clock, like on the device: its tail at
+  // the hour the wind comes FROM, its head at the hour it blows TOWARD.
+  // It's drawn once for wind from 12 o'clock (straight down the middle, top
+  // to bottom), then rotated around the centre to the right hour. Drawing it
+  // on the centre line first keeps the shaft and the head lined up at every angle.
+  const g = $("arrow");
+  if (windFromDeg == null) { g.innerHTML = ""; $("clockRead").textContent = "No wind direction set"; return; }
+  g.innerHTML = `<g transform="rotate(${windFromDeg} 150 150)">` +
+    `<rect x="143" y="56" width="14" height="156" rx="3" fill="var(--accent)"/>` +     // shaft, 14 wide, centred on x = 150
+    `<polygon points="126,206 174,206 150,246" fill="var(--accent)"/>` +                // head, 48 wide, at the "toward" side
+    `</g>`;
+  const side = windFromDeg === 0 ? "head wind (from the target)" : windFromDeg === 180 ? "tail wind (from behind)"
+             : windFromDeg < 180 ? "from your right, pushes shots left" : "from your left, pushes shots right";
+  $("clockRead").textContent = `From ${hour} o'clock: ${side}`;
+}
+
+// Standard atmosphere: the pressure a barometer reads at an elevation on an
+// average day. Example: 5000 ft -> about 24.9 inHg.
+const pressureForElevation = ft => 29.92 * Math.pow(1 - 6.8756e-6 * ft, 5.2559);
+$("elevFt").addEventListener("input", () => {
+  const ft = parseFloat($("elevFt").value);
+  if (!isNaN(ft)) $("p").value = pressureForElevation(ft).toFixed(2);
+  saveForm();
+});
+
+const WX_FIELDS = ["ws", "t", "rh", "p", "elevFt", "bearing"];
+function saveForm() {
+  try {
+    const f = { wd: windFromDeg };
+    for (const id of WX_FIELDS) f[id] = $(id).value;
+    localStorage.setItem("rf-wx", JSON.stringify(f));
+  } catch (e) {}
+}
+function loadForm() {
+  try {
+    const f = JSON.parse(localStorage.getItem("rf-wx") || "null");
+    if (!f) return;
+    for (const id of WX_FIELDS) if (f[id] != null) $(id).value = f[id];
+    setWindDir(f.wd);
+  } catch (e) {}
+}
+for (const id of WX_FIELDS) $(id).addEventListener("change", saveForm);
+
+$("sendWx").addEventListener("click", async () => {
+  const msg = {};
+  const num = id => { const v = parseFloat($(id).value); return isNaN(v) ? null : v; };
+  if (num("p") != null) msg.p = num("p");
+  if (num("t") != null) msg.t = num("t");
+  if (num("rh") != null) msg.rh = num("rh");
+  if (num("ws") != null) msg.ws = num("ws");
+  // A wind speed means nothing without its direction, and the device would
+  // quietly keep its old direction. So any wind above 0 needs the clock set.
+  if (msg.ws > 0 && windFromDeg == null) {
+    flash("wxMsg", "Tap the clock to set where the wind comes from, then Send.", true);
+    $("clock").scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
+  if (windFromDeg != null) msg.wd = windFromDeg;
+  if (!Object.keys(msg).length) { flash("wxMsg", "Fill in at least one value first.", true); return; }
+  if (!connected()) { flash("wxMsg", "Connect first.", true); return; }
+  try {
+    await sendJson("environment", msg);
+    await refreshSetup();
+    flash("wxMsg", "Sent. The last shot's holds are updated.");
+    render();
+  } catch (e) { flash("wxMsg", "Not sent: " + e.message, true); }
+});
+
+// Current conditions for where the phone is, from open-meteo.com (free, no account).
+$("fetchWx").addEventListener("click", () => {
+  if (!navigator.geolocation) { flash("fetchMsg", "This browser can't get the location.", true); return; }
+  flash("fetchMsg", "Finding you…");
+  navigator.geolocation.getCurrentPosition(async pos => {
+    try {
+      const { latitude, longitude } = pos.coords;
+      const url = "https://api.open-meteo.com/v1/forecast?latitude=" + latitude.toFixed(3) + "&longitude=" + longitude.toFixed(3) +
+        "&current=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,wind_direction_10m" +
+        "&temperature_unit=fahrenheit&wind_speed_unit=mph";
+      const c = (await (await fetch(url)).json()).current;
+      $("t").value = Math.round(c.temperature_2m);
+      $("rh").value = Math.round(c.relative_humidity_2m);
+      $("p").value = (c.surface_pressure * 0.02953).toFixed(2);     // hPa -> inHg, at ground level here
+      $("elevFt").value = "";
+      $("ws").value = Math.round(c.wind_speed_10m);
+      const compass = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(c.wind_direction_10m / 45) % 8];
+      const bearing = $("bearing").value;
+      let note = `Wind ${Math.round(c.wind_speed_10m)} mph from ${compass}.`;
+      if (bearing !== "") {
+        setWindDir(c.wind_direction_10m - Number(bearing));
+        note += " Clock set from your shooting direction.";
+      } else {
+        note += " Set the clock yourself, or pick your shooting direction above.";
+      }
+      saveForm();
+      flash("fetchMsg", note + " Check it, then Send.");
+    } catch (e) { flash("fetchMsg", "Couldn't get the weather (no signal?). Type the values in instead.", true); }
+  }, () => flash("fetchMsg", "Location not allowed. Type the values in instead.", true), { timeout: 15000, maximumAge: 600000 });
+});
+
+function renderWxOnDevice() {
+  const w = state.setup && state.setup.wx;
+  if (!w) { $("wxOnDevice").textContent = ""; return; }
+  const hour = (Math.round(w.wd / 30) % 12) || 12;
+  const src = { phone: "sent from a phone", device: "set in the device menu", standard: "standard air, nothing set yet" }[w.src] || w.src;
+  $("wxOnDevice").textContent = `On the device now (${src}): ${w.t} °F, ${w.p} inHg (~${w.elev} ft), ${w.rh}% humidity, wind ${w.ws} mph from ${hour} o'clock.`;
+}
+
+// ================= Presets =================
+let editing = -1;   // slot being edited in the dialog; = count for a new one
+
+function renderPresets() {
+  const box = $("presetList");
+  const list = state.setup && state.setup.presets;
+  if (!list) {
+    // No "setup" channel: either very old firmware, or (more likely) the
+    // iPhone is still using the channel list it saved when it first paired.
+    box.innerHTML = connected() && !chars.setup && !demo
+      ? '<p class="hint"><b>The phone can\'t see the presets channel.</b> It is probably using an old saved list of the device\'s channels. ' +
+        'Fix: on the rangefinder, Menu &rarr; Forget phones. On the iPhone, Settings &rarr; Bluetooth &rarr; (i) next to Rangefinder &rarr; Forget This Device. ' +
+        'Then reload this page, tap Connect and type the new code. (Needs rangefinder firmware 0.9.5 or later.)</p>'
+      : '<p class="hint">Connect to see the presets.</p>';
+    return;
+  }
+  const active = state.status ? state.status.preset : -1;
+  box.innerHTML = list.map((p, i) => `
+    <div class="preset">
+      <div class="name">${escapeHtml(p[0])}${i === active ? '<span class="active-tag">IN USE</span>' : ""}</div>
+      <div class="spec">${p[2]} ${p[1].toFixed(3)} · ${p[3]} fps · ${p[4]}" sight · ${p[5]} yd zero${p[6] ? ` · 1:${Math.abs(p[6])} twist` : ""}</div>
+      <div class="acts">
+        ${i === active ? "" : `<button class="btn" data-use="${i}">Use</button>`}
+        <button class="btn" data-edit="${i}">Edit</button>
+      </div>
+    </div>`).join("");
+}
+
+$("presetList").addEventListener("click", async e => {
+  const use = e.target.closest("[data-use]"), edit = e.target.closest("[data-edit]");
+  if (use) {
+    try { await send("command", "SELECT_PRESET " + use.dataset.use); flash("presetMsg", "Preset changed."); }
+    catch (err) { flash("presetMsg", err.message, true); }
+    if (demo) { state.status.preset = +use.dataset.use; state.status.name = state.setup.presets[+use.dataset.use][0]; }
+    render();
+  }
+  if (edit) openPreset(+edit.dataset.edit);
+});
+$("addPreset").addEventListener("click", () => openPreset(state.setup.presets.length));
+
+function openPreset(i) {
+  editing = i;
+  // A new preset starts from the first one's rifle and bullet size, since
+  // that's usually the same gun.
+  const list = state.setup.presets, first = list[0] || [];
+  const p = list[i] || ["", 0.3, "G1", 2800, first[4] ?? 2.6, 100, first[6] ?? 0, first[7] ?? "", first[8] ?? "", first[9] ?? ""];
+  $("dlgTitle").textContent = i < list.length ? "Edit preset" : "New preset";
+  [$("fName").value, $("fBc").value, $("fDrag").value, $("fMv").value, $("fSh").value, $("fZero").value] = [p[0], p[1], p[2], p[3], p[4], p[5]];
+  // Spin-drift fields (missing on firmware before 0.9.9, so they show blank).
+  [$("fTw").value, $("fWt").value, $("fLen").value, $("fDia").value] = [p[6] ?? "", p[7] || "", p[8] || "", p[9] || ""];
+  $("dlgDelete").hidden = !(i < list.length && list.length > 1);
+  $("dlgMsg").textContent = "";
+  $("presetDlg").showModal();
+}
+
+// One preset as the device wants it. The spin-drift fields are only sent
+// when filled in (older firmware doesn't know them).
+function presetObj(i, p) {
+  const o = { i, name: p[0], bc: +p[1], drag: p[2], mv: +p[3], sh: +p[4], zero: +p[5] };
+  const extra = { tw: p[6], wt: p[7], len: p[8], dia: p[9] };
+  for (const k in extra) if (extra[k] !== "" && extra[k] != null && !isNaN(extra[k])) o[k] = +extra[k];
+  return o;
+}
+
+$("presetForm").addEventListener("submit", async e => {
+  if (e.submitter && e.submitter.value === "cancel") return;
+  e.preventDefault();
+  const p = [$("fName").value.trim(), +$("fBc").value, $("fDrag").value, +$("fMv").value, +$("fSh").value, +$("fZero").value,
+             $("fTw").value, $("fWt").value, $("fLen").value, $("fDia").value];
+  if (+p[6] > 0 && !(p[7] && p[8] && p[9])) { flash("dlgMsg", "Spin drift also needs the bullet's weight, length and diameter (or set twist to 0).", true); return; }
+  try {
+    await sendJson("config", { preset: presetObj(editing, p) });
+    if (demo) state.setup.presets[editing] = p; else await refreshSetup();
+    $("presetDlg").close();
+    flash("presetMsg", "Saved on the rangefinder.");
+    render();
+  } catch (err) { flash("dlgMsg", err.message, true); }
+});
+
+// Deleting slot i: move every later preset down one slot, then drop the last.
+$("dlgDelete").addEventListener("click", async () => {
+  const list = state.setup.presets.slice();
+  list.splice(editing, 1);
+  try {
+    for (let i = editing; i < list.length; i++) await sendJson("config", { preset: presetObj(i, list[i]) });
+    await sendJson("config", { presetCount: list.length });
+    if (demo) state.setup.presets = list; else await refreshSetup();
+    $("presetDlg").close();
+    flash("presetMsg", "Deleted.");
+    render();
+  } catch (err) { flash("dlgMsg", err.message, true); }
+});
+
+// ================= Device =================
+async function setConfig(obj, key) {
+  try {
+    await sendJson("config", obj);
+    if (demo) Object.assign(state.status, { [key]: obj[key] });
+    flash("devMsg", "Saved on the rangefinder.");
+  } catch (e) { flash("devMsg", e.message, true); }
+  render();
+}
+$("holdSeg").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setConfig({ hold: b.dataset.v }, "hold"); });
+$("unitSeg").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setConfig({ unit: b.dataset.v }, "unit"); });
+$("disconnectBtn").addEventListener("click", () => { if (device && device.gatt.connected) device.gatt.disconnect(); });
+
+// ================= Start =================
+function showNoBluetooth() {
+  $("connectText").innerHTML = "<b>This browser has no Bluetooth.</b> On the iPhone, open this page in the free <b>Bluefy</b> app (Safari can't connect to devices).";
+  $("connectBtn").hidden = true;
+  $("demoBtn").hidden = false;
+}
+
+// Made-up numbers so the layout can be seen without the device.
+$("demoBtn").addEventListener("click", () => {
+  demo = true;
+  state.status = { v: 1, fw: "0.9.5-m10", batt: 82, volts: 3.98, laser: "off", preset: 0, name: "FR 75 BTHP", presets: 2, hold: "MIL", unit: "yd", wx: "phone", reply: "" };
+  state.result = { v: 1, ok: true, yd: 487.3, m: 445.6, inc: 3.2, cant: -0.6, elev_mil: 2.84, wind_mil: -0.41, elev_moa: 9.76, wind_moa: -1.41, tof: 0.61, fps: 2011, preset: "FR 75 BTHP" };
+  state.resultAt = new Date();
+  state.setup = { v: 1, presets: [["FR 75 BTHP", 0.355, "G1", 2750, 2.625, 100, 7, 75, 0.99, 0.224], ["55g 5.56", 0.243, "G1", 3240, 2.6, 100, 7, 55, 0.75, 0.224]],
+                  wx: { src: "phone", p: 25.81, t: 64, rh: 30, ws: 8, wd: 270, elev: 4000 } };
+  render();
+});
+
+// ================= Offline =================
+// sw.js keeps a copy of this page on the phone (see the notes in that file).
+// Change APP_VERSION with every upload, so the Device tab shows which copy
+// the phone is running.
+const APP_VERSION = "1.4 (2026-11-30)";
+$("appVersion").textContent = APP_VERSION;
+
+function setOffline(text) { $("offline").textContent = text; }
+if (!("serviceWorker" in navigator)) {
+  setOffline("No: this browser can't save pages");
+} else if (location.protocol !== "https:") {
+  setOffline("No: only works from the https:// address");
+} else {
+  navigator.serviceWorker.register("sw.js")
+    .then(() => navigator.serviceWorker.ready)
+    .then(() => setOffline(navigator.serviceWorker.controller ? "Yes" : "Saved: reload once to finish"))
+    .catch(e => setOffline("No (" + (e.message || e) + ")"));
+}
+
+$("connectBtn").addEventListener("click", connect);
+buildClock();
+loadForm();
+if (!navigator.bluetooth) showNoBluetooth();
+if (location.hash === "#demo") $("demoBtn").click();   // index.html#demo opens straight into the demo
+try {
+  const tab = localStorage.getItem("rf-tab");
+  if (tab) { const b = document.querySelector(`nav button[data-tab="${tab}"]`); if (b) b.click(); }
+} catch (e) {}
+render();
+</script>
+</body>
+</html>
